@@ -81,12 +81,12 @@ async function start() {
     preload: join(root, 'desktop/preload.cjs'),
   }
   const win = new BrowserWindow({
-    width: 1140,
-    height: 820,
-    minWidth: 520,
-    minHeight: 610,
+    width: 460,
+    height: 560,
+    minWidth: 360,
+    minHeight: 400,
     icon,
-    backgroundColor: '#f7f9ff',
+    backgroundColor: '#0d1130',
     autoHideMenuBar: true,
     webPreferences: prefs,
   })

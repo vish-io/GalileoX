@@ -369,61 +369,62 @@ function App() {
     <div
       className="shell"
       onPointerDown={(e) => {
-        if (!e.target.closest('.mode')) toggle(false)
+        if (!e.target.closest('.mode-pill, .popup')) toggle(false)
       }}
     >
-      <header>
+      <header className="overlay-bar">
         <button className="brand" onClick={() => nav('Companion')}>
           <img src="./mark.svg" alt="" />
           Galileo<span>X</span>
         </button>
-        <nav>
-          {tabs.map(([label, I]) => (
-            <button key={label} aria-pressed={label === tab} onClick={() => nav(label)}>
-              <I />
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="controls">
-          <button className="status" onClick={() => settings(paused ? 'Privacy' : 'Providers')}>
-            <i className={paused ? 'paused' : ''} />
-            {paused ? 'Paused' : p.cloud ? 'Cloud enabled' : 'Local mode'}
+        <div className="grow" />
+        <button
+          className="status"
+          aria-label={paused ? 'Paused' : p.cloud ? 'Cloud enabled' : 'Local mode'}
+          onClick={() => settings(paused ? 'Privacy' : 'Providers')}
+        >
+          <i className={paused ? 'paused' : ''} />
+          <small>{paused ? 'Paused' : p.cloud ? 'Cloud' : 'Local'}</small>
+        </button>
+        <button
+          aria-label="Apps and sites"
+          aria-pressed={tab === 'Apps & sites'}
+          onClick={() => nav('Apps & sites')}
+        >
+          <LayoutGrid />
+        </button>
+        <button
+          aria-label="Activity"
+          aria-pressed={tab === 'Activity'}
+          onClick={() => nav('Activity')}
+        >
+          <History />
+        </button>
+        {native && (
+          <button aria-label="Floating orb" onClick={() => call('collapse')}>
+            <Minimize2 />
           </button>
-          <em />
-          {native && (
-            <button aria-label="Floating orb" onClick={() => call('collapse')}>
-              <Minimize2 />
-            </button>
-          )}
-          <button onClick={() => settings('Providers')} aria-label="Settings">
-            <Gear />
-          </button>
-        </div>
+        )}
+        <button onClick={() => settings('Providers')} aria-label="Settings">
+          <Gear />
+        </button>
       </header>
       {tab === 'Apps & sites' ? (
         <Apps p={p} update={update} submit={submit} />
       ) : tab === 'Activity' ? (
         <Activity p={p} clear={clear} />
       ) : (
-        <main className={reply ? 'chat' : ''}>
-          <div className="workspace">
-            {!reply ? (
-              <>
+        <main className="overlay">
+          <div className="palette">
+            {!reply && (
+              <div className="orb-row">
                 <Orb active={!!voice} />
-                <h1>{paused ? 'Companion paused' : voice || 'How can I help?'}</h1>
-                <p className="intro">
-                  {paused
-                    ? 'Resume to use shortcuts, voice and commands.'
-                    : voice
-                      ? 'Review your transcript before sending.'
-                      : 'Ask a question, open an app, or tell me what to do.'}
-                </p>
-              </>
-            ) : (
-              <section className="result panel" aria-live="polite">
+              </div>
+            )}
+            {reply && (
+              <section className="result card" aria-live="polite">
                 <div className="row">
-                  <img width="32" src={orb} alt="" />
+                  <img width="22" src={orb} alt="" />
                   <strong>{reply.provider || 'GalileoX'}</strong>
                   <span className="grow truncate">{reply.query}</span>
                   <button aria-label="Dismiss result" onClick={stop}>
@@ -516,24 +517,34 @@ function App() {
                 Resume
               </button>
             ) : (
-              <>
-                <div className="composer">
-                  {image && (
-                    <div className="attachment">
-                      <img src={image} alt="Crop preview" />
-                      <button onClick={() => attach('')} aria-label="Remove screenshot">
-                        <X />
-                      </button>
-                    </div>
-                  )}
-                  {follow && (
-                    <button className="sub" onClick={() => link(false)}>
-                      Include recent text turns <X />
+              <div className="composer">
+                {image && (
+                  <div className="attachment">
+                    <img src={image} alt="Crop preview" />
+                    <button onClick={() => attach('')} aria-label="Remove screenshot">
+                      <X />
                     </button>
-                  )}
+                  </div>
+                )}
+                {follow && (
+                  <button className="sub chip" onClick={() => link(false)}>
+                    Following <X />
+                  </button>
+                )}
+                <div className="input-row">
+                  <button
+                    className="mode-pill"
+                    disabled={!!image}
+                    aria-expanded={menu}
+                    onClick={() => toggle(!menu)}
+                  >
+                    <ModeIcon />
+                    {image ? 'Ask' : mode}
+                    <ChevronDown />
+                  </button>
                   <textarea
                     ref={input}
-                    rows={2}
+                    rows={1}
                     maxLength={6000}
                     aria-label="Message GalileoX"
                     placeholder={
@@ -541,7 +552,9 @@ function App() {
                         ? 'What would you like to know about this?'
                         : voice
                           ? 'Listening…'
-                          : 'Ask GalileoX anything...'
+                          : paused
+                            ? 'Paused'
+                            : 'Open an app, ask, or say what to do…'
                     }
                     value={text}
                     readOnly={!!voice}
@@ -553,108 +566,85 @@ function App() {
                       }
                     }}
                   />
-                  <div className="toolbar">
-                    <div className="row">
-                      <div className="mode">
+                  {menu && (
+                    <div className="popup">
+                      {modes.map(([name, I, sub]) => (
                         <button
-                          className="modebtn"
-                          disabled={!!image}
-                          aria-expanded={menu}
-                          onClick={() => toggle(!menu)}
-                        >
-                          <ModeIcon />
-                          {image ? 'Ask' : mode}
-                          <ChevronDown />
-                        </button>
-                        {menu && (
-                          <div className="popup">
-                            {modes.map(([name, I, sub]) => (
-                              <button
-                                key={name}
-                                onClick={() => {
-                                  choose(name)
-                                  toggle(false)
-                                  link(false)
-                                }}
-                              >
-                                <I />
-                                <div className="grow">
-                                  {name}
-                                  <small>{sub}</small>
-                                </div>
-                                {mode === name && <Check />}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                      <em />
-                      <button className="point" onClick={point} disabled={busy || !!voice}>
-                        <ScanLine />
-                        Point & ask
-                      </button>
-                    </div>
-                    <div className="row">
-                      {!busy && (
-                        <button
-                          aria-label={voice ? 'Finish recording' : 'Voice input'}
-                          className={'mic ' + (voice ? 'live' : '')}
-                          onClick={listen}
-                        >
-                          {voice ? <Square /> : <Mic />}
-                        </button>
-                      )}
-                      <button
-                        className="send"
-                        disabled={!!voice}
-                        aria-label={busy ? 'Stop' : image ? 'Send to Google' : 'Send'}
-                        onClick={() => (busy ? stop() : submit())}
-                      >
-                        {busy ? (
-                          <Square />
-                        ) : image ? (
-                          <>
-                            Send to Google <ArrowUp />
-                          </>
-                        ) : (
-                          <ArrowUp />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                {!reply && !image && (
-                  <div className="suggestions">
-                    {[
-                      ['calculator', 'Open calculator'],
-                      ['timer', 'Start a timer'],
-                      ['note', 'Quick note'],
-                    ].map(([id, label]) => {
-                      const I = icons[id]
-                      return (
-                        <button
-                          key={id}
-                          disabled={!!voice}
-                          className={id}
-                          onClick={() =>
-                            submit('Open ' + p.targets.find((t) => t.id === id).name, 'Auto')
-                          }
+                          key={name}
+                          onClick={() => {
+                            choose(name)
+                            toggle(false)
+                            link(false)
+                          }}
                         >
                           <I />
-                          {label}
+                          <div className="grow">
+                            {name}
+                            <small>{sub}</small>
+                          </div>
+                          {mode === name && <Check />}
                         </button>
-                      )
-                    })}
-                  </div>
-                )}
-              </>
+                      ))}
+                    </div>
+                  )}
+                  {!busy && (
+                    <button
+                      aria-label={voice ? 'Finish recording' : 'Voice input'}
+                      className={'mic ' + (voice ? 'live' : '')}
+                      onClick={listen}
+                    >
+                      {voice ? <Square /> : <Mic />}
+                    </button>
+                  )}
+                  <button
+                    className="point"
+                    onClick={point}
+                    disabled={busy || !!voice}
+                    aria-label="Point and ask"
+                  >
+                    <ScanLine />
+                  </button>
+                  <button
+                    className="send"
+                    disabled={!!voice}
+                    aria-label={busy ? 'Stop' : image ? 'Send to Google' : 'Send'}
+                    onClick={() => (busy ? stop() : submit())}
+                  >
+                    {busy ? <Square /> : <ArrowUp />}
+                  </button>
+                </div>
+              </div>
+            )}
+            {!reply && !image && !paused && (
+              <div className="chips">
+                {[
+                  ['calculator', 'Calculator'],
+                  ['timer', 'Timer'],
+                  ['note', 'Note'],
+                ].map(([id, label]) => {
+                  const I = icons[id]
+                  return (
+                    <button
+                      key={id}
+                      disabled={!!voice}
+                      className="chip"
+                      onClick={() =>
+                        submit('Open ' + p.targets.find((t) => t.id === id).name, 'Auto')
+                      }
+                    >
+                      <I />
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
             )}
           </div>
         </main>
       )}
-      <footer>
-        <button onClick={() => settings('Shortcuts')}>
-          <Keyboard /> Shortcuts
+      <footer className="overlay-foot">
+        <button onClick={() => settings('Shortcuts')} aria-label="Shortcuts">
+          <Keyboard />
         </button>
         {timer.end && (
           <button className="sub" onClick={() => open('Timer')}>
@@ -662,16 +652,11 @@ function App() {
             {clock(timer.left)}
           </button>
         )}
+        <span className="grow" />
         <div className="hints">
-          <span>
-            <kbd>/</kbd> Focus
-          </span>
-          <span>
-            <kbd>Space</kbd> Hold to talk
-          </span>
-          <span>
-            <kbd>Esc</kbd> Dismiss
-          </span>
+          <kbd>Space</kbd> talk
+          <kbd>/</kbd> focus
+          <kbd>Esc</kbd> dismiss
         </div>
       </footer>
       {dialog && (
