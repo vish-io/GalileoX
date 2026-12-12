@@ -1,11 +1,13 @@
 import React, { useState, useRef } from 'react'
-import { Monitor, ImagePlus, Check } from 'lucide-react'
+import { Monitor, ImagePlus, Check, Type } from 'lucide-react'
 import { call, native } from './bridge'
-export function Point({ attach }) {
+export function Point({ attach, setText }) {
   const [screens, list] = useState([]),
     [src, set] = useState(''),
     [rect, box] = useState(null),
-    [error, err] = useState('')
+    [error, err] = useState(''),
+    [textMode, setTextMode] = useState(false),
+    [pasted, setPasted] = useState('')
   const image = useRef(),
     start = useRef(),
     input = useRef()
@@ -70,10 +72,10 @@ export function Point({ attach }) {
   return (
     <>
       <p>
-        Choose a screenshot or select a display. Nothing leaves your device until you send the preview to
-        Google.
+        Point at a screen to ask about it. Prefer pasting text if available — it is faster and more
+        private than a screenshot.
       </p>
-      {!src ? (
+      {!src && !textMode ? (
         <>
           <div className="row">
             <button className="primary" onClick={capture}>
@@ -83,6 +85,10 @@ export function Point({ attach }) {
             <button className="sub" onClick={() => input.current.click()}>
               <ImagePlus />
               Upload image
+            </button>
+            <button className="sub" onClick={() => setTextMode(true)}>
+              <Type />
+              Paste text instead
             </button>
           </div>
           <input
@@ -156,6 +162,36 @@ export function Point({ attach }) {
             <button className="primary" onClick={crop}>
               <Check />
               {rect ? 'Use selection' : 'Use whole image'}
+            </button>
+          </div>
+        </>
+      )}
+      {textMode && (
+        <>
+          <small>
+            Paste the text you see on screen. Exclude passwords and private details. This is sent as text,
+            not an image.
+          </small>
+          <textarea
+            autoFocus
+            rows={6}
+            placeholder="Paste visible text here…"
+            value={pasted}
+            onChange={(e) => setPasted(e.target.value)}
+          />
+          <div className="row">
+            <button className="sub" onClick={() => setTextMode(false)}>
+              Back to screenshot
+            </button>
+            <button
+              className="primary"
+              disabled={!pasted.trim()}
+              onClick={() => {
+                setText(pasted.trim())
+              }}
+            >
+              <Check />
+              Use this text
             </button>
           </div>
         </>

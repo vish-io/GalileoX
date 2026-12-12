@@ -22,6 +22,7 @@ import {
   Trash2,
   Play,
   Search,
+  ScanEye,
 } from 'lucide-react'
 import '@fontsource-variable/manrope/index.css'
 import './style.css'
@@ -41,6 +42,7 @@ const modes = [
   ['Auto', Sparkles, 'Local tools, then Google Decision'],
   ['Ask', MessageCircle, 'Direct, read-only answers'],
   ['Deep', Brain, 'Longer answers, more reasoning on Groq'],
+  ['Show', ScanEye, 'Explain what is on screen, never act'],
 ]
 function Dialog({ title, close, children }) {
   const ref = useRef()
@@ -367,7 +369,11 @@ function App() {
   const paused = p.paused
   return (
     <div
-      className="shell"
+      className={
+        'shell' +
+        (p.contrast ? ' contrast' : '') +
+        (p.textSize !== 'normal' ? ' text-' + p.textSize : '')
+      }
       onPointerDown={(e) => {
         if (!e.target.closest('.mode-pill, .popup')) toggle(false)
       }}
@@ -549,7 +555,7 @@ function App() {
                     aria-label="Message GalileoX"
                     placeholder={
                       image
-                        ? 'What would you like to know about this?'
+                        ? 'Ask about this, or switch to Show me for guidance'
                         : voice
                           ? 'Listening…'
                           : paused
@@ -731,6 +737,11 @@ function App() {
             <Point
               attach={(img) => {
                 attach(img)
+                close()
+                focus()
+              }}
+              setText={(t) => {
+                set(t)
                 close()
                 focus()
               }}

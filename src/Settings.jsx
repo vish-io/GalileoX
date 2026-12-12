@@ -1,5 +1,18 @@
 import React, { useState } from 'react'
-import { Cloud, ShieldCheck, Mic, Keyboard, Download, Trash2, Pause, Play } from 'lucide-react'
+import {
+  Cloud,
+  ShieldCheck,
+  Mic,
+  Keyboard,
+  Download,
+  Trash2,
+  Pause,
+  Play,
+  Activity,
+  Eye,
+  AlertTriangle,
+  ScanEye,
+} from 'lucide-react'
 import { call } from './bridge'
 export const pretty = (s) => s.replace('Control', 'Ctrl').replaceAll('+', ' + ')
 export function Settings({ p, update, clear, initial, close }) {
@@ -33,7 +46,9 @@ export function Settings({ p, update, clear, initial, close }) {
           ['Providers', Cloud],
           ['Voice', Mic],
           ['Shortcuts', Keyboard],
+          ['Display', Eye],
           ['Privacy', ShieldCheck],
+          ['Diagnostics', Activity],
         ].map(([t, I]) => (
           <button
             key={t}
@@ -223,6 +238,19 @@ export function Settings({ p, update, clear, initial, close }) {
               inactivity. App shortcuts and preferences stay on this device. Clearing local data cannot
               erase a provider’s records.
             </small>
+            <button
+              className="sub error"
+              onClick={() => (confirm ? act('trust') : ask(true))}
+            >
+              <AlertTriangle />
+              {confirm
+                ? 'Confirm: disable cloud, cancel all work and pause'
+                : 'Master switch · disable everything'}
+            </button>
+            <small>
+              Instantly disables cloud requests, cancels pending work and pauses the companion. Local
+              tools remain available after you resume.
+            </small>
             <button className="sub" onClick={() => act('pause', { value: !p.paused })}>
               {p.paused ? <Play /> : <Pause />}
               {p.paused ? 'Resume' : 'Pause'} companion
@@ -240,6 +268,81 @@ export function Settings({ p, update, clear, initial, close }) {
               <Trash2 />
               {confirm ? 'Confirm removal of all settings, keys, model and shortcuts' : 'Reset GalileoX'}
             </button>
+          </>
+        )}
+        {tab === 'Display' && (
+          <>
+            <h3>Accessibility</h3>
+            <label className="spread">
+              High contrast
+              <input
+                type="checkbox"
+                checked={p.contrast}
+                onChange={(e) => act('a11y', { contrast: e.target.checked, textSize: p.textSize })}
+              />
+            </label>
+            <small>Switches to a high-contrast dark-on-light palette for readability.</small>
+            <label className="spread">
+              Text size
+              <select
+                value={p.textSize}
+                onChange={(e) => act('a11y', { contrast: p.contrast, textSize: e.target.value })}
+              >
+                <option value="normal">Normal</option>
+                <option value="large">Large</option>
+                <option value="xl">Extra large</option>
+              </select>
+            </label>
+            <small>Scales all text in the companion. Useful for high-DPI displays.</small>
+          </>
+        )}
+        {tab === 'Diagnostics' && (
+          <>
+            <h3>System status</h3>
+            <div className="diag-list">
+              <div className="diag-item">
+                <strong>Runtime</strong>
+                <span>{p.desktop ? 'Desktop (Electron)' : 'Browser preview'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Secure storage</strong>
+                <span>{p.secure ? 'Encrypted (OS keychain)' : 'Session only'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Speech model</strong>
+                <span>{p.model ? 'Installed' : 'Not downloaded'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Google</strong>
+                <span>{p.keys.Google ? 'Connected' : 'Not set'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Groq</strong>
+                <span>{p.keys.Groq ? 'Connected' : 'Not set'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Cloud requests</strong>
+                <span>{p.cloud ? 'Enabled' : 'Disabled (local mode)'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Daily calls</strong>
+                <span>
+                  {p.calls} / {p.limit}
+                </span>
+              </div>
+              <div className="diag-item">
+                <strong>Shortcuts</strong>
+                <span>{p.conflicts.length ? `Conflict: ${p.conflicts.join(', ')}` : 'All registered'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Shortcuts</strong>
+                <span>{p.targets.length} apps · {p.routines?.length || 0} routines</span>
+              </div>
+            </div>
+            <small>
+              This panel shows capability status only. No prompts, recordings or personal data are
+              displayed.
+            </small>
           </>
         )}
       </fieldset>

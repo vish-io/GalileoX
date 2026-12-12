@@ -7,6 +7,20 @@ export const normalize = (s) => s.trim().toLowerCase().replace(/ +/g, ' ')
 export function check(ok, msg = 'Invalid request. Please try again.') {
   if (!ok) throw new Error(msg)
 }
+// Detect content that should not be sent to a provider.
+// Returns a human-readable warning, or null if the text looks safe.
+export function sensitive(text) {
+  const t = text.toLowerCase()
+  const patterns = [
+    { re: /\bpassword\b|\bpasswd\b|\bpwd\b/i, msg: 'This text mentions a password.' },
+    { re: /\bcredit card\b|\bcard number\b|\bcvv\b|\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b/i, msg: 'This text may contain card details.' },
+    { re: /\bssn\b|\bsocial security\b|\b\d{3}-?\d{2}-?\d{4}\b/i, msg: 'This text may contain a Social Security number.' },
+    { re: /\bpin\b\s*[:=]|\bsecret\b\s*[:=]/i, msg: 'This text may contain a secret code.' },
+    { re: /\baccount number\b|\brouting\b/i, msg: 'This text may contain banking details.' },
+  ]
+  for (const p of patterns) if (p.re.test(t)) return p.msg
+  return null
+}
 // Damerau-Levenshtein distance for typo-tolerant matching.
 export function distance(a, b) {
   if (a === b) return 0

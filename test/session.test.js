@@ -12,6 +12,7 @@ import {
   distance,
   parseConversation,
   routineTargets,
+  sensitive,
 } from '../core/policy.js'
 import { events, request } from '../core/providers.js'
 const target = { kind: 'site', id: 'docs', name: 'Docs', url: 'https://example.org/' }
@@ -379,4 +380,50 @@ test('parseConversation extracts alias, routine and site intents', () => {
   })
   assert.equal(parseConversation('open calculator'), undefined)
   assert.equal(parseConversation('remember that evil is http://bad.com'), undefined)
+})
+test('sensitive content detection blocks passwords, cards and SSNs', () => {
+  assert.equal(sensitive('my password is hunter2'), 'This text mentions a password.')
+  assert.equal(sensitive('card number 4111 1111 1111 1111'), 'This text may contain card details.')
+  assert.equal(sensitive('SSN 123-45-6789'), 'This text may contain a Social Security number.')
+  assert.equal(sensitive('pin: 1234'), 'This text may contain a secret code.')
+  assert.equal(sensitive('what is the weather'), null)
+  assert.equal(sensitive('open calculator'), null)
+  assert.equal(sensitive('explain quantum computing'), null)
+})
+test('sensitive content blocks provider calls in cloud mode', async () => {
+  const s = setup({}, [googleResponse()])
+  await assert.rejects(s.submit('my password is hunter2', 'Ask'), /password/)
+  assert.equal(s.calls.length, 0)
+})
+test('Show me mode requires image and cloud, explains without acting', async () => {
+  const s = setup({}, [googleResponse()])
+  await assert.rejects(s.submit('where is the save button', 'Show'), /Point at a screen/)
+  assert.equal(s.calls.length, 0)
+  const r = await s.submit('where is save', 'Show', { image: 'data:image/jpeg;base64,YWJj' })
+  assert.equal(r.text, 'hello world')
+  assert.equal(r.show, true)
+  assert.equal(s.calls[0].url.includes('streamGenerateContent'), true)
+  assert.equal(s.calls.length, 1)
+})
+test('master trust switch disables cloud, cancels and pauses', async () => {
+  const s = setup({ cloud: true })
+  await s.invoke('trust')
+  const p = s.status()
+  assert.equal(p.cloud, false)
+  assert.equal(p.paused, true)
+  await assert.rejects(s.submit('Open Docs'), /paused/)
+  // After resuming, cloud is still off
+  await s.invoke('pause', { value: false })
+  await assert.rejects(s.submit('explain AI', 'Ask'), /Local mode/)
+})
+test('accessibility preferences persist and validate', async () => {
+  const s = setup()
+  await s.invoke('a11y', { contrast: true, textSize: 'large' })
+  assert.equal(s.status().contrast, true)
+  assert.equal(s.status().textSize, 'large')
+  await s.invoke('a11y', { contrast: false, textSize: 'normal' })
+  assert.equal(s.status().contrast, false)
+  assert.equal(s.status().textSize, 'normal')
+  await assert.rejects(s.invoke('a11y', { contrast: 'yes', textSize: 'normal' }), /Invalid/)
+  await assert.rejects(s.invoke('a11y', { contrast: true, textSize: 'huge' }), /Invalid/)
 })

@@ -18,6 +18,9 @@ try {
     await page.keyboard.press('Enter')
   }
   await page.goto(server.resolvedUrls.local[0])
+  await page.evaluate(() => localStorage.clear())
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.waitForTimeout(500)
   await page.getByRole('button', { name: 'Get started' }).click()
   await submit('Open calculator')
   await page.getByLabel('Expression').fill('7*(2+3)')

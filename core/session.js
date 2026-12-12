@@ -10,6 +10,7 @@ import {
   matchName,
   parseConversation,
   routineTargets,
+  sensitive,
 } from './policy.js'
 import { request } from './providers.js'
 const today = () => new Date().toISOString().slice(0, 10)
@@ -25,6 +26,8 @@ const defaults = () => ({
   point: 'Control+Alt+P',
   talk: 'Control+Alt+V',
   onboarded: false,
+  contrast: false,
+  textSize: 'normal',
 })
 export function createSession(adapter) {
   let prefs = { ...defaults(), ...adapter.read() },
@@ -70,7 +73,7 @@ export function createSession(adapter) {
       typeof text === 'string' &&
         text.trim().length &&
         text.length <= 6000 &&
-        ['Auto', 'Ask', 'Deep'].includes(mode),
+        ['Auto', 'Ask', 'Deep', 'Show'].includes(mode),
     )
     text = text.trim()
     const start = performance.now()
@@ -215,6 +218,7 @@ export function createSession(adapter) {
         !/(?:AIza[\w-]{32,}|gsk_[\w-]{20,}|-----BEGIN [\w ]*PRIVATE KEY-----)/.test(text),
         'Remove credentials before asking a provider.',
       )
+      check(!sensitive(text), sensitive(text) || '')
       if (image)
         check(
           typeof image === 'string' &&
@@ -231,6 +235,13 @@ export function createSession(adapter) {
         if (route.route === 'insert') return propose([{ kind: 'copy', text: route.text }])
         if (route.route === 'plan')
           return propose(planSteps(await call(prefs.provider, 'plan', { targets: list }), list))
+      }
+      // "Show me" mode: explain what's on screen, never act, identify uncertainty.
+      if (mode === 'Show') {
+        check(image, 'Point at a screen or upload an image first.')
+        check(prefs.cloud, 'Connect a provider in Settings to use Show me.')
+        const answer = await call('Google', 'show', { image })
+        return done({ text: answer, show: true }, 'Explained')
       }
       const name = image ? 'Google' : prefs.provider
       const context =
@@ -341,6 +352,24 @@ export function createSession(adapter) {
         save()
         break
       }
+      case 'a11y': {
+        check(
+          typeof data.contrast === 'boolean' &&
+            ['normal', 'large', 'xl'].includes(data.textSize),
+          'Invalid accessibility settings.',
+        )
+        Object.assign(prefs, { contrast: data.contrast, textSize: data.textSize })
+        save()
+        break
+      }
+      case 'trust':
+        // Master switch: instantly disable cloud, cancel everything, pause.
+        cancel()
+        prefs.cloud = false
+        paused = true
+        history = []
+        save()
+        break
       case 'discover':
         return await adapter.discover?.() || []
       case 'add': {

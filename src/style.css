@@ -9,6 +9,123 @@
   --soft: #f2f4fc;
   font-weight: 550;
 }
+.text-large {
+  font-size: 17px;
+}
+.text-xl {
+  font-size: 20px;
+}
+.text-large .composer textarea {
+  font-size: 18px;
+}
+.text-xl .composer textarea {
+  font-size: 22px;
+}
+.contrast {
+  --blue: #fff;
+  --muted: #ccc;
+  --line: #555;
+  --soft: #222;
+}
+.contrast.shell {
+  background: #000;
+  color: #fff;
+}
+.contrast .overlay-bar {
+  background: #111;
+  border-bottom-color: #444;
+}
+.contrast .overlay-bar button {
+  color: #ccc;
+}
+.contrast .overlay-bar button:hover {
+  background: #333;
+  color: #fff;
+}
+.contrast .overlay-bar .status small {
+  color: #ccc;
+}
+.contrast .composer {
+  background: #111;
+  border-color: #555;
+}
+.contrast .composer textarea {
+  color: #fff;
+}
+.contrast .composer textarea::placeholder {
+  color: #888;
+}
+.contrast .mode-pill,
+.contrast .mic,
+.contrast .point {
+  background: #222;
+  color: #ccc;
+}
+.contrast .send,
+.contrast .primary {
+  background: #fff;
+  color: #000;
+}
+.contrast .chip {
+  border-color: #555;
+  background: #222;
+  color: #ccc;
+}
+.contrast .result.card {
+  background: #111;
+  border-color: #555;
+  color: #fff;
+}
+.contrast .result.card .output {
+  color: #fff;
+}
+.contrast .result.card .step {
+  background: #222;
+}
+.contrast .page {
+  background: #f8f8f8;
+  color: #000;
+}
+.contrast .overlay-foot {
+  border-top-color: #444;
+  color: #888;
+}
+.contrast .overlay-foot button {
+  color: #ccc;
+}
+.contrast kbd {
+  background: #333;
+  border-color: #555;
+  color: #fff;
+}
+.diag-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.diag-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--soft);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.diag-item strong {
+  font-weight: 700;
+}
+.diag-item span {
+  color: var(--muted);
+}
+    sans-serif;
+  color: #171d36;
+  --blue: #5355eb;
+  --muted: #68718a;
+  --line: #e2e6f2;
+  --soft: #f2f4fc;
+  font-weight: 550;
+}
 * {
   box-sizing: border-box;
 }
