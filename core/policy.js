@@ -1,0 +1,278 @@
+export const tools = [
+  { id: 'calculator', name: 'Calculator', aliases: ['calc'] },
+  { id: 'note', name: 'Quick note', aliases: ['notes', 'notepad'] },
+  { id: 'timer', name: 'Timer', aliases: ['countdown'] },
+].map((t) => ({ ...t, kind: 'tool' }))
+export const normalize = (s) => s.trim().toLowerCase().replace(/ +/g, ' ')
+export function check(ok, msg = 'Invalid request. Please try again.') {
+  if (!ok) throw new Error(msg)
+}
+// Damerau-Levenshtein distance for typo-tolerant matching.
+export function distance(a, b) {
+  if (a === b) return 0
+  const la = a.length,
+    lb = b.length
+  if (!la) return lb
+  if (!lb) return la
+  const prev = Array.from({ length: lb + 1 }, (_, i) => i)
+  const curr = new Array(lb + 1)
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i
+    let swapped = false
+    for (let j = 1; j <= lb; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1])
+        curr[j] = Math.min(curr[j], prev[j - 2] + 1)
+    }
+    for (let j = 0; j <= lb; j++) prev[j] = curr[j]
+  }
+  return prev[lb]
+}
+// Match a spoken or typed name against a target's name and aliases.
+// Exact match always wins. Fuzzy matching only corrects single-character
+// typos for names of five or more characters — never a prefix or substring.
+export function matchName(name, targets) {
+  const n = normalize(name)
+  for (const t of targets) {
+    if (normalize(t.name) === n) return t
+    if (t.aliases?.some((a) => normalize(a) === n)) return t
+  }
+  for (const t of targets) {
+    const names = [normalize(t.name), ...(t.aliases || []).map(normalize)]
+    for (const nm of names) {
+      if (nm.length >= 7 && Math.abs(nm.length - n.length) <= 2 && distance(n, nm) <= 2) return t
+      if (nm.length >= 5 && nm.length < 7 && Math.abs(nm.length - n.length) <= 1 && distance(n, nm) === 1)
+        return t
+    }
+  }
+}
+export function alias(name, targets) {
+  check(
+    typeof name === 'string' &&
+      /^[a-z][a-z0-9 -]{0,31}$/i.test(name) &&
+      !/\b(and|then|or|not|cancel|stop|if|but|don't|please|instead|actually|open|when|remember)\b/i.test(
+        name,
+      ),
+    'Use a short, simple app name with no command words.',
+  )
+  const n = normalize(name)
+  check(
+    !targets.some((t) => normalize(t.name) === n || t.aliases?.some((a) => normalize(a) === n)),
+    'That name is already in use.',
+  )
+  return name.trim()
+}
+export function safeUrl(value) {
+  const url = new URL(value)
+  check(
+    url.protocol === 'https:' && !url.username && !url.password && url.href.length <= 2048,
+    'Use an HTTPS address without embedded credentials.',
+  )
+  return url.href
+}
+// Parse conversational shortcut-creation requests.
+// "when I say music, open spotify" → alias
+// "when I say start coding, open vs code, github and spotify" → routine
+// "remember that classroom is https://classroom.google.com" → site
+export function parseConversation(command) {
+  let m = command.match(/^when(?:ever)? i say (.+?),?\s+open (.+?)(?: for me| please)?[?.!]?$/)
+  if (m) {
+    const actions = m[2].split(/,\s*|\s+and\s+/).map((s) => s.trim()).filter(Boolean)
+    if (actions.length > 1) return { kind: 'routine', name: m[1], actions }
+    return { kind: 'alias', name: m[1], target: m[2] }
+  }
+  m = command.match(/^remember(?: that)? (.+?) is (https:\/\/\S+?)[?.!]?$/)
+  if (m) {
+    try {
+      return { kind: 'site', name: m[1], url: safeUrl(m[2]) }
+    } catch {
+      return null
+    }
+  }
+}
+export function local(text, targets, routines = []) {
+  const command = normalize(text)
+  if (command === 'help')
+    return {
+      text: 'Try “Open calculator”, “Open quick note”, “Start a 5 minute timer”, “What time is it?” or “12 * (8 + 3)”. Say “When I say music, open Spotify” to create a shortcut.',
+    }
+  if (/^(what(?: time is it|’s the time|'s the time)|time)\??$/.test(command))
+    return { text: new Date().toLocaleTimeString() }
+  if (/^(what(?:’s|'s| is) (?:the |today.s )?date|date)\??$/.test(command))
+    return { text: new Date().toLocaleDateString(undefined, { dateStyle: 'full' }) }
+  if (/^[\d.()+*/ -]+$/.test(command) && /\d/.test(command)) return { text: String(calculate(command)) }
+  const timer = command.match(
+    /^(?:start|set) (?:a |timer for )?(\d{1,4}) (second|minute|hour)s?(?: timer)?$/,
+  )
+  if (timer) {
+    const seconds = Number(timer[1]) * { second: 1, minute: 60, hour: 3600 }[timer[2]]
+    check(seconds > 0 && seconds <= 86400, 'Choose a duration between 1 second and 24 hours.')
+    return { id: 'timer', seconds }
+  }
+  // Routine trigger — exact name match only.
+  const routine = routines.find((r) => normalize(r.name) === command)
+  if (routine) return { routine: routine.id }
+  // Conversational shortcut creation.
+  const conv = parseConversation(command)
+  if (conv) {
+    if (conv.kind === 'alias') {
+      const target = matchName(conv.target, targets)
+      if (target) return { createAlias: { name: conv.name, targetId: target.id } }
+    } else if (conv.kind === 'site') {
+      return { createSite: { name: conv.name, url: conv.url } }
+    } else if (conv.kind === 'routine') {
+      const ids = routineTargets(conv.actions, targets)
+      if (ids) return { createRoutine: { name: conv.name, targetIds: ids } }
+    }
+  }
+  if (command.startsWith('open ')) {
+    const target = matchName(command.slice(5), targets)
+    if (target) return { id: target.id }
+  }
+}
+// Resolve conversational routine actions to approved target IDs.
+export function routineTargets(actions, targets) {
+  const ids = []
+  for (const action of actions) {
+    const target = matchName(action, targets)
+    if (!target) return null
+    check(!ids.includes(target.id), `“${action}” is listed twice.`)
+    ids.push(target.id)
+  }
+  check(ids.length <= 5, 'Routines support up to 5 apps.')
+  return ids
+}
+// Small arithmetic grammar. Never evaluate JavaScript from a command.
+export function calculate(value) {
+  const s = value.trim(),
+    error = 'Enter a valid expression using +, −, *, / and parentheses.'
+  check(s.length <= 200, error)
+  let i = 0
+  function peek() {
+    while (s[i] === ' ') i++
+    return s[i]
+  }
+  function atom() {
+    if (peek() === '-') {
+      i++
+      return -atom()
+    }
+    if (peek() === '(') {
+      i++
+      const n = sum()
+      check(peek() === ')', error)
+      i++
+      return n
+    }
+    const n = /^(?:\d+\.?\d*|\.\d+)/.exec(s.slice(i))
+    check(n, error)
+    i += n[0].length
+    return Number(n[0])
+  }
+  function product() {
+    let n = atom()
+    while (['*', '/'].includes(peek())) n = s[i++] === '*' ? n * atom() : n / atom()
+    return n
+  }
+  function sum() {
+    let n = product()
+    while (['+', '-'].includes(peek())) n = s[i++] === '+' ? n + product() : n - product()
+    return n
+  }
+  const n = sum()
+  check(!peek() && Number.isFinite(n), error)
+  return Number(n.toPrecision(14))
+}
+export function classify(data, text, targets) {
+  const route = data?.answers?.route,
+    direct = data?.answers?.direct
+  const labels = ['launch', 'insert', 'answer', 'plan', 'other']
+  const p = route?.probabilities,
+    valid = (n) => Number.isFinite(n) && n >= 0 && n <= 1
+  const error = 'Invalid Decision response. Nothing was run.'
+  check(
+    route?.type === 'choice' &&
+      direct?.type === 'noul' &&
+      valid(direct.noul) &&
+      p &&
+      Object.keys(p).length === 5 &&
+      labels.every((k) => valid(p[k])),
+    error,
+  )
+  const sorted = labels.sort((a, b) => p[b] - p[a]),
+    top = sorted[0],
+    score = p[top]
+  check(
+    Math.abs(labels.reduce((sum, k) => sum + p[k], 0) - 1) < 0.001 &&
+      top === route.choice &&
+      valid(route.confidence) &&
+      Math.abs(score - route.confidence) < 0.001,
+    error,
+  )
+  if (['answer', 'plan'].includes(top) && score >= 0.8 && direct.noul < 0.5) return { route: top }
+  if (score >= 0.95 && score - p[sorted[1]] >= 0.3 && direct.noul >= 0.97) {
+    if (top === 'launch') {
+      const match = normalize(text).match(
+        /^(?:(?:could|would|can) you )?(?:please )?(?:open|launch|bring up|start) (.+?)(?: for me| please)?[?.!]?$/,
+      )
+      const target = matchName(match?.[1], targets)
+      if (target) return { route: 'launch', target }
+    }
+    if (top === 'insert' && /^type: [^\r\n]+$/i.test(text))
+      return { route: 'insert', text: text.slice(6) }
+  }
+  throw new Error(
+    'Please clarify. Try “Open” followed by an exact app name, or switch to Ask for a read-only answer.',
+  )
+}
+const clean = (s) =>
+  typeof s === 'string' &&
+  s.trim() &&
+  s.length <= 2000 &&
+  !/[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)
+export function planSteps(plan, targets) {
+  const error = 'Unsupported plan. No actions taken.'
+  check(
+    plan?.version === 1 &&
+      Object.keys(plan).length === 2 &&
+      Array.isArray(plan.steps) &&
+      plan.steps.length > 0 &&
+      plan.steps.length <= 3,
+    error,
+  )
+  const launches = new Set()
+  let tool = false
+  return plan.steps.map((s, i) => {
+    check(s && Object.keys(s).length === 2, error)
+    switch (s.kind) {
+      case 'launch': {
+        const target = targets.find((t) => t.id === s.target_id)
+        check(target && !launches.has(target.id), error)
+        launches.add(target.id)
+        if (target.kind === 'tool') {
+          check(!tool, error)
+          tool = true
+        }
+        return { kind: 'launch', target }
+      }
+      case 'draft':
+        check(clean(s.text), error)
+        return s
+      case 'manual':
+        check(clean(s.instruction) && i === plan.steps.length - 1, error)
+        return s
+      case 'insert':
+        check(
+          Number.isInteger(s.draft_index) &&
+            s.draft_index >= 0 &&
+            s.draft_index < i &&
+            plan.steps[s.draft_index].kind === 'draft',
+          error,
+        )
+        return { kind: 'copy', text: plan.steps[s.draft_index].text }
+      default:
+        throw new Error(error)
+    }
+  })
+}

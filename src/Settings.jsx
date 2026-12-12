@@ -1,0 +1,253 @@
+import React, { useState } from 'react'
+import { Cloud, ShieldCheck, Mic, Keyboard, Download, Trash2, Pause, Play } from 'lucide-react'
+import { call } from './bridge'
+export const pretty = (s) => s.replace('Control', 'Ctrl').replaceAll('+', ' + ')
+export function Settings({ p, update, clear, initial, close }) {
+  const [tab, select] = useState(initial || 'Providers'),
+    [keys, set] = useState({}),
+    [msg, show] = useState(''),
+    [busy, wait] = useState(false),
+    [confirm, ask] = useState(false)
+  async function act(op, data, message = '') {
+    show('')
+    wait(true)
+    try {
+      const next = await call(op, data)
+      update(op === 'test' ? await call('status') : next)
+      show(message || next.text || '')
+      if (op === 'reset') {
+        clear()
+        close()
+      }
+    } catch (e) {
+      show(e.message)
+    } finally {
+      wait(false)
+    }
+  }
+  const patch = (values) => act('settings', { ...p, ...values })
+  return (
+    <>
+      <div className="tabs">
+        {[
+          ['Providers', Cloud],
+          ['Voice', Mic],
+          ['Shortcuts', Keyboard],
+          ['Privacy', ShieldCheck],
+        ].map(([t, I]) => (
+          <button
+            key={t}
+            aria-pressed={t === tab}
+            onClick={() => {
+              select(t)
+              show('')
+            }}
+          >
+            <I />
+            {t}
+          </button>
+        ))}
+      </div>
+      <fieldset disabled={busy}>
+        {tab === 'Providers' && (
+          <>
+            <label className="spread">
+              Enable cloud requests
+              <input
+                type="checkbox"
+                checked={p.cloud}
+                onChange={(e) => patch({ cloud: e.target.checked })}
+              />
+            </label>
+            <small>
+              Auto sends unmatched commands to Google Decision. For plans, the selected brain also
+              receives your approved app names and IDs. Ask and Deep go directly to the brain.
+              Screenshots go only to Google after preview. Provider charges and retention policies apply.
+            </small>
+            <label className="spread">
+              Reasoning provider
+              <select value={p.provider} onChange={(e) => patch({ provider: e.target.value })}>
+                <option value="Google">Google · Gemini Flash-Lite</option>
+                <option value="Groq">Groq · GPT-OSS 120B</option>
+              </select>
+            </label>
+            {['Google', 'Groq'].map((name) => (
+              <div key={name} className="keybox">
+                <strong>
+                  {name} API key {p.keys[name] && '· Connected'}
+                </strong>
+                <div className="row">
+                  <input
+                    aria-label={name + ' API key'}
+                    type="password"
+                    autoComplete="off"
+                    placeholder={p.keys[name] ? 'Enter replacement key' : 'Paste API key'}
+                    value={keys[name] || ''}
+                    onChange={(e) => set({ ...keys, [name]: e.target.value })}
+                  />
+                  <button
+                    className="primary"
+                    disabled={!keys[name]?.trim()}
+                    onClick={() => {
+                      act('key', { name, value: keys[name].trim() }, 'Key saved.')
+                      set({ ...keys, [name]: '' })
+                    }}
+                  >
+                    Save
+                  </button>
+                  {p.keys[name] && (
+                    <>
+                      <button className="sub" onClick={() => act('test', { name })}>
+                        Test
+                      </button>
+                      <button
+                        aria-label={'Disconnect ' + name}
+                        onClick={() => act('key', { name, value: '' })}
+                      >
+                        <Trash2 />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+            <small>
+              {p.secure
+                ? 'Keys encrypted using OS storage.'
+                : 'Keys stay in memory for this session only.'}{' '}
+              Test sends a synthetic request even in local mode and may incur charges.
+            </small>
+            <label className="spread">
+              Daily API limit ({p.calls} used)
+              <input
+                key={p.limit}
+                type="number"
+                min="1"
+                max="10000"
+                defaultValue={p.limit}
+                onBlur={(e) => {
+                  if (+e.target.value !== p.limit) patch({ limit: +e.target.value })
+                }}
+              />
+            </label>
+          </>
+        )}
+        {tab === 'Voice' && (
+          <>
+            <h3>On-device transcription</h3>
+            <p>Whisper.cpp · Tiny English · 75 MiB</p>
+            <small>
+              Download the model from Hugging Face once. Speech is processed locally. Review the
+              transcript in the composer before sending it. No microphone audio is uploaded.
+            </small>
+            <button className="primary" onClick={() => act(p.model ? 'removeModel' : 'download')}>
+              {p.model ? (
+                <>
+                  <Trash2 />
+                  Remove model
+                </>
+              ) : (
+                <>
+                  <Download />
+                  Download voice model
+                </>
+              )}
+            </button>
+            <p>
+              Click the mic to start or stop, or hold Space outside the text box. Recording stops after
+              30 seconds. Escape discards it.
+            </p>
+            <button
+              className="sub"
+              onClick={async () => {
+                try {
+                  const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+                  stream.getTracks().forEach((t) => t.stop())
+                  show('Microphone available.')
+                } catch {
+                  show('Microphone unavailable. Check device permissions.')
+                }
+              }}
+            >
+              Check microphone
+            </button>
+          </>
+        )}
+        {tab === 'Shortcuts' && (
+          <>
+            {['shortcut', 'point', 'talk'].map((k) => (
+              <label className="spread" key={k}>
+                {k === 'shortcut' ? 'Show companion' : k === 'talk' ? 'Toggle voice' : 'Point & ask'}
+                <select value={p[k]} onChange={(e) => patch({ [k]: e.target.value })}>
+                  {[
+                    'Control+Alt+Space',
+                    'Control+Alt+P',
+                    'Control+Alt+V',
+                    'Control+Alt+G',
+                    'Control+Shift+Space',
+                    'Control+Shift+G',
+                    'Control+Alt+K',
+                  ].map((v) => (
+                    <option value={v} key={v}>
+                      {pretty(v)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            {p.conflicts.length > 0 && (
+              <small className="error">
+                Unavailable: {p.conflicts.map(pretty).join(', ')}. Pick another combination.
+              </small>
+            )}
+            <p>
+              {p.desktop
+                ? 'System shortcuts may be restricted by your desktop. The tray remains available.'
+                : 'Browser preview shortcuts work inside this tab. Global shortcuts require the desktop app.'}
+            </p>
+            {[
+              'Space · Hold to talk outside input fields',
+              'Enter · Send',
+              'Shift + Enter · New line',
+              'Esc · Stop or dismiss',
+            ].map((t) => (
+              <small key={t}>{t}</small>
+            ))}
+          </>
+        )}
+        {tab === 'Privacy' && (
+          <>
+            <h3>{p.desktop ? 'Desktop' : 'Browser preview'} · v0.1.1</h3>
+            <small>
+              No telemetry. Session events, conversations and quick notes are cleared after 10 minutes of
+              inactivity. App shortcuts and preferences stay on this device. Clearing local data cannot
+              erase a provider’s records.
+            </small>
+            <button className="sub" onClick={() => act('pause', { value: !p.paused })}>
+              {p.paused ? <Play /> : <Pause />}
+              {p.paused ? 'Resume' : 'Pause'} companion
+            </button>
+            <button
+              className="sub"
+              onClick={() => {
+                clear()
+                show('Session cleared.')
+              }}
+            >
+              Clear session
+            </button>
+            <button className="sub error" onClick={() => (confirm ? act('reset') : ask(true))}>
+              <Trash2 />
+              {confirm ? 'Confirm removal of all settings, keys, model and shortcuts' : 'Reset GalileoX'}
+            </button>
+          </>
+        )}
+      </fieldset>
+      {(msg || busy) && (
+        <div className="notice" role="status">
+          {busy ? 'Working…' : msg}
+        </div>
+      )}
+    </>
+  )
+}

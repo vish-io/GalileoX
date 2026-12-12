@@ -1,0 +1,461 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  powerMonitor,
+  safeStorage,
+  shell,
+  Tray,
+  desktopCapturer,
+  screen,
+  session,
+} from 'electron'
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync, statSync, realpathSync, readdirSync, readFileSync } from 'node:fs'
+import { writeFile, rm } from 'node:fs/promises'
+import { loadModel, modelDigest } from '../core/model.js'
+import { Worker } from 'node:worker_threads'
+import { spawn } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
+import { join, extname, basename } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createSession } from '../core/session.js'
+import { check, safeUrl } from '../core/policy.js'
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else
+  app
+    .whenReady()
+    .then(start)
+    .catch(() => {
+      dialog.showErrorBox(
+        'GalileoX could not start',
+        'Check permissions for the application data folder and try again.',
+      )
+      app.quit()
+    })
+async function start() {
+  const root = app.getAppPath(),
+    entry = join(root, 'dist/index.html'),
+    origin = pathToFileURL(entry).href
+  const dir = app.getPath('userData'),
+    model = join(dir, 'tiny.en.bin'),
+    hash = modelDigest
+  const db = new DatabaseSync(join(dir, 'galileo.sqlite'))
+  db.exec(
+    'PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, value TEXT NOT NULL)',
+  )
+  const get = (k) => db.prepare('SELECT value FROM settings WHERE id=?').get(k)?.value
+  const put = (k, v) => db.prepare('INSERT OR REPLACE INTO settings VALUES(?,?)').run(k, v)
+  const secure =
+    safeStorage.isEncryptionAvailable() &&
+    (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text')
+  const keys = {}
+  if (secure)
+    for (const name of ['Google', 'Groq']) {
+      try {
+        if (get(name)) keys[name] = safeStorage.decryptString(Buffer.from(get(name), 'base64'))
+      } catch {
+        /* Keychain no longer available. Require reconnection. */
+      }
+    }
+  let worker,
+    decode,
+    downloading = false,
+    conflicts = [],
+    quitting = false,
+    widget,
+    capturing = false
+  const icon = nativeImage.createFromPath(join(root, 'dist/icon.png'))
+  const tray = new Tray(icon.resize({ width: 20, height: 20 }))
+  tray.setToolTip('GalileoX')
+  const prefs = {
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    webviewTag: false,
+    preload: join(root, 'desktop/preload.cjs'),
+  }
+  const win = new BrowserWindow({
+    width: 1140,
+    height: 820,
+    minWidth: 520,
+    minHeight: 610,
+    icon,
+    backgroundColor: '#f7f9ff',
+    autoHideMenuBar: true,
+    webPreferences: prefs,
+  })
+  const send = (message) => {
+    if (!win.isDestroyed()) win.webContents.send('update', message)
+  }
+  function show() {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+    widget?.hide()
+  }
+  function stopSpeech() {
+    worker?.terminate()
+    worker = null
+    decode?.reject(Error('Voice stopped.'))
+    decode = null
+  }
+  function transcribe(pcm) {
+    check(
+      existsSync(model) && pcm instanceof Float32Array && pcm.length <= 500000 && !decode,
+      'Speech unavailable or busy.',
+    )
+    if (!worker) {
+      const w = (worker = new Worker(
+        join(app.isPackaged ? root + '.unpacked' : root, 'desktop/speech.mjs'),
+        { workerData: { path: model, hash } },
+      ))
+      w.on('message', (v) => {
+        if (worker === w) {
+          if (v.error) decode?.reject(Error(v.error))
+          else decode?.resolve(v.text)
+          decode = null
+        }
+      })
+      w.on('error', () => {
+        if (worker === w) {
+          decode?.reject(Error('Voice could not load. Reinstall the model or use typed input.'))
+          stopSpeech()
+        }
+      })
+      w.on('exit', () => {
+        if (worker === w) stopSpeech()
+      })
+    }
+    return new Promise((resolve, reject) => {
+      decode = { resolve, reject }
+      worker.postMessage(pcm)
+    })
+  }
+  async function removeModel() {
+    check(!downloading, 'Wait for the download to finish.')
+    stopSpeech()
+    await rm(model, { force: true })
+  }
+  function identity(path) {
+    const real = realpathSync(path),
+      s = statSync(real)
+    const valid =
+      process.platform === 'darwin'
+        ? s.isDirectory() && real.endsWith('.app')
+        : process.platform === 'win32'
+          ? s.isFile() && ['.exe', '.lnk'].includes(extname(real).toLowerCase())
+          : s.isFile() && s.mode & 0o111 && real.startsWith('/usr/bin/')
+    check(valid, 'Choose an installed application (.app, .exe or a /usr/bin executable).')
+    return { path: real, stamp: `${s.dev}-${s.ino}-${s.size}-${s.mtimeMs}` }
+  }
+  function discover() {
+    const apps = []
+    try {
+      if (process.platform === 'darwin') {
+        for (const dir of ['/Applications', join(process.env.HOME || '', 'Applications'), '/System/Applications']) {
+          if (!existsSync(dir)) continue
+          for (const entry of readdirSync(dir)) {
+            if (entry.endsWith('.app'))
+              apps.push({ name: basename(entry, '.app'), path: join(dir, entry) })
+          }
+        }
+      } else if (process.platform === 'win32') {
+        for (const base of [
+          join(process.env.APPDATA || '', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+          join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+        ]) {
+          if (!existsSync(base)) continue
+          const scan = (dir) => {
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+              const full = join(dir, entry.name)
+              if (entry.isDirectory()) scan(full)
+              else if (entry.name.toLowerCase().endsWith('.lnk'))
+                apps.push({ name: basename(entry.name, '.lnk'), path: full })
+            }
+          }
+          scan(base)
+        }
+      } else {
+        const appsDir = '/usr/share/applications'
+        if (existsSync(appsDir))
+          for (const entry of readdirSync(appsDir)) {
+            if (!entry.endsWith('.desktop')) continue
+            try {
+              const lines = readFileSync(join(appsDir, entry), 'utf8').split('\n')
+              let name = null,
+                exec = null,
+                noDisplay = false
+              for (const line of lines) {
+                if (line.startsWith('Name=')) name = line.slice(5).trim()
+                else if (line.startsWith('Exec=')) exec = line.slice(5).split(' ')[0]
+                else if (line.startsWith('NoDisplay=true')) noDisplay = true
+              }
+              if (name && exec && !noDisplay && existsSync(exec))
+                apps.push({ name, path: exec })
+            } catch {}
+          }
+      }
+    } catch {}
+    return apps
+      .filter((a) => a.name && a.path)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .slice(0, 100)
+  }
+  const host = createSession({
+    read: () => JSON.parse(get('prefs') || '{}'),
+    write: (p) => put('prefs', JSON.stringify(p)),
+    key: (name) => keys[name],
+    setKey(name, value) {
+      put(name, secure && value ? safeStorage.encryptString(value).toString('base64') : '')
+      keys[name] = value
+    },
+    emit: send,
+    info: () => ({ desktop: true, secure, model: existsSync(model), conflicts }),
+    removeModel,
+    discover,
+    async pick(name, path) {
+      if (path) {
+        const target = identity(path)
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'question',
+          message: `Allow “Open ${name}” to launch this app?`,
+          detail: target.path,
+          buttons: ['Cancel', 'Allow'],
+          defaultId: 0,
+          cancelId: 0,
+        })
+        if (response === 1) return { ...target, kind: 'app' }
+        return
+      }
+      const { filePaths, canceled } = await dialog.showOpenDialog(win, {
+        title: 'Approve application',
+        properties: ['openFile'],
+        defaultPath: process.platform === 'linux' ? '/usr/bin' : undefined,
+      })
+      if (canceled) return
+      const target = identity(filePaths[0])
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        message: `Allow “Open ${name}” to launch this app?`,
+        detail: target.path,
+        buttons: ['Cancel', 'Allow'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (response === 1) return { ...target, kind: 'app' }
+    },
+    async launch(t) {
+      if (t.kind === 'site') return shell.openExternal(safeUrl(t.url))
+      check(identity(t.path).stamp === t.stamp, 'App changed. Remove it and approve again.')
+      if (process.platform === 'linux') {
+        const child = spawn(t.path, [], { shell: false, detached: true, stdio: 'ignore' })
+        await new Promise((resolve, reject) => {
+          child.once('spawn', resolve)
+          child.once('error', reject)
+        })
+        child.unref()
+      } else check(!(await shell.openPath(t.path)), 'Launch failed. Check the selected application.')
+    },
+  })
+  const ses = session.defaultSession
+  ses.webRequest.onHeadersReceived((d, cb) =>
+    cb({
+      responseHeaders: {
+        ...d.responseHeaders,
+        'Content-Security-Policy': [
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'",
+        ],
+      },
+    }),
+  )
+  ses.setPermissionRequestHandler((contents, permission, cb, details) =>
+    cb(
+      contents === win.webContents &&
+        permission === 'media' &&
+        details.mediaTypes?.length === 1 &&
+        details.mediaTypes[0] === 'audio',
+    ),
+  )
+  function guard(w) {
+    w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    w.webContents.on('will-navigate', (e) => e.preventDefault())
+  }
+  guard(win)
+  win.webContents.on('render-process-gone', () => {
+    host.invoke('clear')
+    stopSpeech()
+  })
+  win.webContents.on('did-start-navigation', () => host.cancel())
+  function collapse() {
+    if (!widget) {
+      const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      widget = new BrowserWindow({
+        x: area.x + area.width - 96,
+        y: area.y + area.height - 106,
+        width: 76,
+        height: 76,
+        frame: false,
+        alwaysOnTop: true,
+        transparent: true,
+        skipTaskbar: true,
+        resizable: false,
+        show: false,
+        webPreferences: prefs,
+      })
+      guard(widget)
+      widget.on('close', (e) => {
+        if (!quitting) {
+          e.preventDefault()
+          show()
+        }
+      })
+      widget.loadFile(entry, { hash: 'widget' })
+    }
+    win.hide()
+    const [x, y] = widget.getPosition()
+    if (
+      !screen
+        .getAllDisplays()
+        .some(
+          ({ workArea: a }) =>
+            x >= a.x && y >= a.y && x + 76 <= a.x + a.width && y + 76 <= a.y + a.height,
+        )
+    ) {
+      const a = screen.getPrimaryDisplay().workArea
+      widget.setPosition(a.x + a.width - 96, a.y + a.height - 106)
+    }
+    widget.showInactive()
+  }
+  screen.on('display-removed', () => {
+    if (widget?.isVisible()) collapse()
+  })
+  function register() {
+    const p = host.status()
+    globalShortcut.unregisterAll()
+    conflicts = []
+    if (!p.paused)
+      for (const [key, action] of [
+        [p.shortcut, 'focus'],
+        [p.point, 'point'],
+        [p.talk, 'talk'],
+      ]) {
+        try {
+          if (
+            globalShortcut.register(key, () => {
+              show()
+              send({ action })
+            })
+          )
+            continue
+        } catch {}
+        conflicts.push(key)
+      }
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Show GalileoX', click: show },
+        { label: 'Floating orb', click: collapse },
+        {
+          label: p.paused ? 'Resume' : 'Pause',
+          click: async () => {
+            await host.invoke('pause', { value: !p.paused })
+            register()
+            send({ action: 'refresh' })
+          },
+        },
+        { label: 'Quit', click: () => app.quit() },
+      ]),
+    )
+  }
+  tray.on('click', show)
+  app.on('activate', show)
+  app.on('second-instance', show)
+  app.on('before-quit', () => {
+    quitting = true
+    host.cancel()
+    stopSpeech()
+    globalShortcut.unregisterAll()
+  })
+  win.on('close', (e) => {
+    if (!quitting) {
+      e.preventDefault()
+      collapse()
+    }
+  })
+  win.on('hide', () => {
+    if (capturing) return
+    host.cancel()
+    send({ action: 'stop' })
+  })
+  for (const event of ['lock-screen', 'suspend'])
+    powerMonitor.on(event, () => {
+      host.invoke('clear')
+      stopSpeech()
+      send({ action: 'clear' })
+    })
+  ipcMain.handle('companion', async (e, op, data) => {
+    try {
+      if (widget && e.sender === widget.webContents && op === 'show') {
+        show()
+        return {}
+      }
+      check(e.sender === win.webContents && e.senderFrame?.url === origin)
+      if (op === 'collapse') {
+        collapse()
+        return {}
+      }
+      if (op === 'screens') {
+        check(!host.status().paused && !capturing && win.isVisible())
+        capturing = true
+        try {
+          win.hide()
+          await delay(180)
+          const displays = await desktopCapturer.getSources({
+            types: ['screen'],
+            thumbnailSize: { width: 1920, height: 1200 },
+          })
+          return displays
+            .filter((d) => !d.thumbnail.isEmpty())
+            .map((d) => ({ name: d.name, src: d.thumbnail.toDataURL() }))
+        } finally {
+          capturing = false
+          show()
+        }
+      }
+      if (op === 'transcribe') {
+        check(!host.status().paused)
+        return await transcribe(data)
+      }
+      if (op === 'removeModel') {
+        await removeModel()
+        return host.status()
+      }
+      if (op === 'download') {
+        check(!downloading)
+        downloading = true
+        try {
+          const bytes = Buffer.from(await loadModel())
+          await writeFile(model, bytes, { mode: 0o600 })
+          return host.status()
+        } finally {
+          downloading = false
+        }
+      }
+      const result = await host.invoke(op, data)
+      if (['pause', 'settings', 'reset'].includes(op) || (op === 'submit' && host.status().paused)) {
+        register()
+        if (op !== 'submit') return host.status()
+      }
+      return result
+    } catch (err) {
+      return { error: err.message }
+    }
+  })
+  register()
+  await win.loadFile(entry)
+}

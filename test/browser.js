@@ -1,0 +1,98 @@
+import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+import { preview } from 'vite'
+const server = await preview({ preview: { host: '127.0.0.1', port: 4173, open: false } })
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME_BIN,
+  channel: process.env.CHROME_BIN ? undefined : 'chrome',
+})
+try {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(4000)
+  const errors = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  const button = (name) => page.getByRole('button', { name, exact: true }).click()
+  const expect = (text) => page.getByText(text, { exact: true }).first().waitFor()
+  const submit = async (text) => {
+    await page.getByLabel('Message GalileoX').fill(text)
+    await page.keyboard.press('Enter')
+  }
+  await page.goto(server.resolvedUrls.local[0])
+  await page.getByRole('button', { name: 'Get started' }).click()
+  await button('Open calculator')
+  await page.getByLabel('Expression').fill('7*(2+3)')
+  await button('=')
+  assert.equal(await page.getByLabel('Expression').inputValue(), '35')
+  await button('Close')
+  await button('Quick note')
+  await page.getByPlaceholder('Write a quick note…').fill('session note')
+  await button('Close')
+  await submit('Open Quick note')
+  assert.equal(await page.getByPlaceholder('Write a quick note…').inputValue(), 'session note')
+  await button('Close')
+  await submit('2 + 3')
+  await expect('5')
+  await button('Dismiss result')
+  await button('Start a timer')
+  await button('Start')
+  await button('Pause')
+  await button('Close')
+  await button('Apps & sites')
+  await button('Add shortcut')
+  await page.getByPlaceholder('Shortcut name').fill('Docs')
+  await page.getByPlaceholder('https://example.com').fill('https://example.org')
+  await button('Approve shortcut')
+  await expect('Docs')
+  await button('Remove Docs')
+  await button('Activity')
+  await button('Clear')
+  await expect('No activity yet. Run a command to see it here.')
+  await button('Companion')
+  await button('Settings')
+  await page.getByLabel('Google API key').fill('test-key-only')
+  await page.getByRole('button', { name: 'Save' }).first().click()
+  await expect('Key saved.')
+  await page.getByLabel('Enable cloud requests').check()
+  await button('Close')
+  await expect('Cloud enabled')
+  let requests = []
+  await page.route('https://generativelanguage.googleapis.com/**', (route) => {
+    if (route.request().method() === 'OPTIONS')
+      return route.fulfill({
+        status: 204,
+        headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+      })
+    requests.push(route.request().postDataJSON())
+    return route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      contentType: 'text/event-stream',
+      body: 'data: {"candidates":[{"content":{"parts":[{"text":"Streamed answer"}]},"finishReason":"STOP"}]}\n\n',
+    })
+  })
+  await button('Auto')
+  await page.getByText('Direct, read-only answers').click()
+  await submit('Explain this')
+  await expect('Streamed answer')
+  await button('Follow up')
+  await submit('More')
+  await expect('Streamed answer')
+  assert.equal(requests[1].contents.length, 3)
+  await button('Dismiss result')
+  await button('Point & ask')
+  await page.locator('input[type=file]').setInputFiles('public/icon.png')
+  await button('Use whole image')
+  assert.equal(requests.length, 2)
+  await button('Send to Google')
+  await expect('Streamed answer')
+  assert(requests[2].contents[0].parts[1].inlineData)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button('Dismiss result')
+  await button('Voice input')
+  await expect('On-device transcription')
+  await button('Close')
+  assert.deepEqual(errors, [])
+  console.log('Browser flows passed')
+} finally {
+  await browser.close()
+  await server.close()
+}

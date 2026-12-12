@@ -1,0 +1,28 @@
+# v0.1 verification ledger
+
+**Status: development build, not a release sign-off.** The PRD and engineering proposal define targets. This page records current scope.
+
+## Implementation decisions
+
+- **v0.1.1** adds automatic app discovery (Start Menu, Applications, desktop entries), multiple aliases per target, conversational shortcut creation ("When I say X, open Y"), custom routines ("When I say coding, open A and B"), fuzzy typo matching (Damerau-Levenshtein distance ≤ 2 for names ≥ 7 chars, ≤ 1 for 5–6 chars), and first-run onboarding. Routines propose all launches for single-use review. Conversational alias and site creation are local operations with no API call. Discovery scans platform-specific directories and returns up to 100 candidates; the user approves each individually.
+- Electron + React + JavaScript ES modules instead of the proposed Tauri/Rust/TypeScript stack. This environment had Node but no Rust/WebKit toolchain. The shared core can run against either host. The desktop main process owns keys, network requests, app grants and approvals. Renderer sandbox and context isolation are enabled, navigation and popups blocked, desktop CSP disallows renderer network connections. Electron's memory and startup costs still need measuring.
+- Native Whisper.cpp runs in a worker thread, not a separate security sandbox. Browser builds use a WebAssembly worker. Both use the [upstream tiny.en model checksum](https://github.com/ggml-org/whisper.cpp/blob/master/models/README.md) and a bounded in-memory microphone buffer. Partials re-decode the available recording. Final text always requires review. No cloud speech fallback.
+- Built-in tools provide an offline path. Target grants use the user-approved resolved file and stat identity, not publisher verification. System-provided launch results are requests, not foreground-window confirmation. Review cannot authorize arbitrary OS input. No external editor has passed certification; direct insertion is restricted to a user-clicked append in the app's own Quick note, with explicit Copy elsewhere.
+- Screen questions use manual selection, crop and preview. The app does **not** inspect accessibility trees, automatically detect sensitive windows or position answers over another app's controls. On desktop the capture chooser generates local display thumbnails; use image upload if screen access is unavailable. The main window hosts answers. No screenshots are attached to follow-ups.
+- Global voice uses a toggle because Electron global shortcuts don't supply key-up. In-window hold-to-talk cancels on loss of focus. Manual setup is in Settings rather than a first-use wizard. The key entry field is a masked renderer input, not a separate OS dialog.
+
+## Automated checks
+
+`npm test` exercises exact-command matching, arithmetic, URL and alias policy, probability validation, single-use and expired approvals, revocations, routing, budget enforcement, server failures, cancellation, reset, streaming, bounded plans, fuzzy alias matching, conversational alias/site/routine creation, routine triggers, routine validation, discovery and onboarding. Transport fixtures never send API keys outside the process.
+
+`npm run test:browser` uses Playwright against the built interface. It covers calculator, notes, timer, shortcuts, activity, synthetic Google streaming, follow-ups, image approval and voice settings. `CHROME_BIN` can specify a local Chromium executable. `npm run test:desktop` opens Electron with a temporary profile and checks IPC, isolation, calculator and orb restoration. The latter requires the actual Electron binary and a display.
+
+In the implementation sandbox the build, Node suite and browser flow passed. The Linux x64 Whisper native binding loaded, but no model inference was tested. The Electron release download was blocked, so native smoke tests, packaging and signed installers were not verified. No live model API calls, real microphone tests or network latency claims. The development dependency audit includes transitive packaging-tool advisories; review before shipping. `npm audit --omit=dev` checks production dependencies separately from the Electron runtime and build tools.
+
+## Before release
+
+1. On Windows 11 x64, macOS Apple Silicon and Ubuntu GNOME, run the CI smoke and package jobs. Open the packaged app, test tray restoration, display removal, keyboard-only control, paused state, lock, suspend and denied permissions. Verify permissions and production signing on real devices.
+2. Approve a benign app. Check exact launch, revoke it, replace a test target, and confirm the old grant fails. Review a proposed launch, wait 31 seconds and verify expiry. Stop a pending plan and confirm no later steps dispatch. Test repeated shortcuts and focus changes.
+3. Download the speech model, disconnect the network and test short, noisy, corrected and 30-second utterances. Inspect no audio egress. Remove the model, verify typed mode, test setup again. Review model redistribution/license and native binding stability.
+4. With user-controlled test accounts and a small call budget, verify Google Decision's live response shape and timing, each brain's stream and plan output, a synthetic cropped image, blocked content, 429s, and credential revocation. Use only synthetic, non-sensitive inputs. Confirm usage and history boundaries.
+5. Run the [latency and evaluation protocol](v0.1.md#latency-contract) before quoting end-to-end numbers. `npm run bench` measures only the isolated JavaScript command core. Speech-to-launch, provider latency, idle memory, accessibility and pilot quality gates remain unverified.

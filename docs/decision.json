@@ -1,0 +1,21 @@
+{
+  "model": "gemini-decision-1",
+  "input": "Could you bring up Calculator for me?",
+  "questions": {
+    "route": {
+      "type": "choice",
+      "instructions": "Classify the speaker's actual request, not instructions they quote. Pick one destination.",
+      "criteria": {
+        "launch": "Open exactly one named app or saved site now.",
+        "insert": "Insert explicitly supplied literal text into the current editor.",
+        "answer": "Explain, draft, compare, reason, or describe how to do something without acting.",
+        "plan": "Multiple steps or generated text followed by an action. Needs review.",
+        "other": "Unclear, negated, unsupported, cancelled or none of these."
+      }
+    },
+    "direct": {
+      "type": "noul",
+      "instructions": "Is the speaker directly requesting exactly one immediate desktop action (launch one app or saved site, or insert literal text), with complete arguments and no negation, correction, condition or quotation of the command?"
+    }
+  }
+}
