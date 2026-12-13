@@ -44,7 +44,7 @@ function setup(options = {}, responses = []) {
   const engine = createSession({
     read: () => ({ targets: [structuredClone(target)], cloud: true, ...options }),
     write: (v) => (saved = structuredClone(v)),
-    info: () => ({}),
+    info: () => ({ desktop: true, handsAvailable: true }),
     key: (k) => keys[k],
     setKey: (k, v) => (keys[k] = v),
     emit: (v) => updates.push(v),
@@ -485,4 +485,96 @@ test('accessibility preferences persist and validate', async () => {
   assert.equal(s.status().textSize, 'normal')
   await assert.rejects(s.invoke('a11y', { contrast: 'yes', textSize: 'normal' }), /Invalid/)
   await assert.rejects(s.invoke('a11y', { contrast: true, textSize: 'huge' }), /Invalid/)
+})
+
+// ── HANDS MODE TESTS ────────────────────────────────────────────
+const handsResponse = () =>
+  Response.json({
+    candidates: [{
+      content: { parts: [{ text: JSON.stringify({
+        version: 1,
+        actions: [
+          { type: 'click', x: 100, y: 200 },
+          { type: 'type', text: 'hello' },
+          { type: 'key', combo: 'enter' },
+        ],
+        note: 'I will click the text box and type hello.',
+      }) }] },
+      finishReason: 'STOP',
+    }],
+  })
+
+test('Hands mode requires an image', async () => {
+  const s = setup({ cloud: true, provider: 'Google' }, [handsResponse()])
+  await assert.rejects(s.submit('click the button', 'Hands'), /Capture the screen/)
+})
+
+test('Hands mode proposes actions for review from screenshot', async () => {
+  const s = setup({ cloud: true, provider: 'Google' }, [handsResponse()])
+  const r = await s.submit('type hello', 'Hands', { image: 'data:image/jpeg;base64,YWJj' })
+  assert.equal(r.steps.length, 3)
+  assert.equal(r.steps[0].kind, 'action')
+  assert.equal(r.steps[0].type, 'click')
+  assert.equal(r.steps[1].type, 'type')
+  assert.equal(r.steps[1].text, 'hello')
+  assert.equal(r.steps[2].type, 'key')
+  assert.ok(r.id)
+})
+
+test('Hands mode requires cloud', async () => {
+  const s = setup({ cloud: false, provider: 'Google' }, [handsResponse()])
+  await assert.rejects(
+    s.submit('type hello', 'Hands', { image: 'data:image/jpeg;base64,YWJj' }),
+    /Local mode/,
+  )
+})
+
+test('Hands mode with empty actions gives helpful message', async () => {
+  const s = setup({ cloud: true, provider: 'Google' }, [
+    Response.json({
+    candidates: [{
+      content: { parts: [{ text: JSON.stringify({
+        version: 1, actions: [], note: 'Cannot identify target.',
+      }) }] },
+      finishReason: 'STOP',
+    }],
+  }),
+  ])
+  await assert.rejects(
+    s.submit('do something', 'Hands', { image: 'data:image/jpeg;base64,YWJj' }),
+    /Cannot identify target/,
+  )
+})
+
+// ── VOICE / DICTATION SETTINGS TESTS ────────────────────────────
+test('voice output and dictation settings persist and validate', async () => {
+  const s = setup()
+  await s.invoke('settings', {
+    provider: 'Groq',
+    cloud: false,
+    limit: 50,
+    shortcut: 'Control+Alt+Space',
+    point: 'Control+Alt+P',
+    talk: 'Control+Alt+V',
+    voiceOutput: true,
+    voiceRate: 1.2,
+    voiceName: 'Samantha',
+    hands: true,
+    dictation: true,
+    dictationShortcut: 'Super+Control+Space',
+  })
+  const st = s.status()
+  assert.equal(st.voiceOutput, true)
+  assert.equal(st.voiceRate, 1.2)
+  assert.equal(st.voiceName, 'Samantha')
+  assert.equal(st.hands, true)
+  assert.equal(st.dictation, true)
+  assert.equal(st.dictationShortcut, 'Super+Control+Space')
+})
+
+test('dictation defaults are off', async () => {
+  const s = setup()
+  const st = s.status()
+  assert.equal(st.hands, false)
+  assert.equal(st.dictation, false)
 })

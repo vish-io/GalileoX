@@ -269,8 +269,10 @@ export function createSession(adapter) {
       // (multimodal). Actions are reviewed before execution.
       if (mode === 'Hands') {
         check(image, 'Capture the screen first (Point and ask icon).')
-        check(prefs.cloud, 'Connect Google in Settings to use Hands.')
-        check(adapter.info?.().desktop || adapter.info?.().handsAvailable, 'Hands requires the desktop app.')
+        check(
+          adapter.info?.().desktop || adapter.info?.().handsAvailable,
+          'Hands requires the desktop app.',
+        )
         const result = await call('Google', 'hands', { image })
         const actions = Array.isArray(result?.actions) ? result.actions : []
         check(actions.length > 0, result?.note || 'No actions to perform. Try a different request.')

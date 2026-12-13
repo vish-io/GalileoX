@@ -25,7 +25,7 @@ import { join, extname, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createSession } from '../core/session.js'
 import { check, safeUrl } from '../core/policy.js'
-import { click, type, scroll, keyPress, executeActions, handsAvailable } from './hands.mjs'
+import { click, type, scroll, keyPress, executeActions, handsAvailable, abortExecution } from './hands.mjs'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else
@@ -98,7 +98,6 @@ async function start() {
     trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 16 } : undefined,
     webPreferences: prefs,
   })
-  let autoCollapseTimer = null
   const send = (message) => {
     if (!win.isDestroyed()) win.webContents.send('update', message)
   }
@@ -107,30 +106,6 @@ async function start() {
     win.show()
     win.focus()
     widget?.hide()
-  }
-  function showAtCursor() {
-    const cursor = screen.getCursorScreenPoint()
-    const display = screen.getDisplayNearestPoint(cursor)
-    const area = display.workArea
-    const [w, h] = win.getSize()
-    let x = cursor.x - Math.round(w / 2)
-    let y = cursor.y - 40
-    if (x < area.x + 8) x = area.x + 8
-    if (x + w > area.x + area.width - 8) x = area.x + area.width - w - 8
-    if (y + h > area.y + area.height - 8) y = area.y + area.height - h - 8
-    if (y < area.y + 8) y = area.y + 8
-    win.setPosition(x, y, false)
-    show()
-  }
-  function scheduleCollapse(ms = 1500) {
-    clearTimeout(autoCollapseTimer)
-    autoCollapseTimer = setTimeout(() => {
-      if (!win.isDestroyed() && win.isVisible()) collapse()
-    }, ms)
-  }
-  function cancelCollapse() {
-    clearTimeout(autoCollapseTimer)
-    autoCollapseTimer = null
   }
   function stopSpeech() {
     worker?.terminate()
@@ -426,8 +401,8 @@ async function start() {
         try {
           if (
             globalShortcut.register(key, () => {
-              cancelCollapse()
-              showAtCursor()
+              
+              show()
               send({ action })
             })
           )
@@ -462,12 +437,13 @@ async function start() {
       ]),
     )
   }
-  tray.on('click', showAtCursor)
+  tray.on('click', show)
   app.on('activate', show)
-  app.on('second-instance', showAtCursor)
+  app.on('second-instance', show)
   app.on('before-quit', () => {
     quitting = true
-    cancelCollapse()
+    clearDraw()
+    if (overlayWin && !overlayWin.isDestroyed()) overlayWin.destroy()
     host.cancel()
     stopSpeech()
     globalShortcut.unregisterAll()
@@ -480,7 +456,6 @@ async function start() {
   })
   win.on('hide', () => {
     if (capturing) return
-    cancelCollapse()
     host.cancel()
     send({ action: 'stop' })
   })
@@ -493,7 +468,7 @@ async function start() {
   ipcMain.handle('companion', async (e, op, data) => {
     try {
       if (widget && e.sender === widget.webContents && op === 'show') {
-        cancelCollapse()
+        
         const [wx, wy] = widget.getPosition()
         const area = screen.getDisplayNearestPoint({ x: wx, y: wy }).workArea
         const [w] = win.getSize()
@@ -506,14 +481,6 @@ async function start() {
       check(e.sender === win.webContents && e.senderFrame?.url === origin)
       if (op === 'collapse') {
         collapse()
-        return {}
-      }
-      if (op === 'autoCollapse') {
-        scheduleCollapse(data?.ms || 1500)
-        return {}
-      }
-      if (op === 'cancelCollapse') {
-        cancelCollapse()
         return {}
       }
       if (op === 'screens') {
@@ -542,9 +509,12 @@ async function start() {
       if (op === 'hands') {
         check(!host.status().paused && handsAvailable())
         check(Array.isArray(data?.actions), 'Provide actions to execute.')
-        // Safety: never execute actions on password/secure fields.
         await executeActions(data.actions)
         return { text: 'Done. ' + data.actions.length + ' action(s) executed.' }
+      }
+      if (op === 'stopHands') {
+        abortExecution()
+        return {}
       }
       // ── DRAW ON SCREEN: show/hide annotation overlay ──
       if (op === 'draw') {

@@ -166,27 +166,59 @@ Add-Type -AssemblyName System.Windows.Forms
 }
 
 // ── EXECUTE A SEQUENCE OF ACTIONS ───────────────────────────────
+let executing = false
+let abortFlag = false
+
+export function isExecuting() {
+  return executing
+}
+
+export function abortExecution() {
+  abortFlag = true
+}
+
 export async function executeActions(actions) {
-  for (const action of actions) {
-    switch (action.type) {
-      case 'click':
-        await click(action.x, action.y, action.button || 'left')
-        break
-      case 'type':
-        await type(action.text)
-        break
-      case 'key':
-        await keyPress(action.combo)
-        break
-      case 'scroll':
-        await scroll(action.amount)
-        break
-      case 'wait':
-        await new Promise((r) => setTimeout(r, action.ms || 500))
-        break
+  if (executing) throw new Error('Hands is already executing. Wait or stop first.')
+  check(typeof actions?.length === 'number' && actions.length <= 8, 'Invalid actions.')
+  executing = true
+  abortFlag = false
+  try {
+    for (const action of actions) {
+      if (abortFlag) break
+      // Validate each action before executing.
+      check(
+        ['click', 'type', 'key', 'scroll', 'wait'].includes(action.type),
+        `Unknown action type: ${action.type}`,
+      )
+      switch (action.type) {
+        case 'click':
+          check(
+            Number.isFinite(action.x) && Number.isFinite(action.y),
+            'Click requires x and y coordinates.',
+          )
+          await click(action.x, action.y, action.button || 'left')
+          break
+        case 'type':
+          check(typeof action.text === 'string' && action.text.length <= 2000, 'Invalid type text.')
+          await type(action.text)
+          break
+        case 'key':
+          check(typeof action.combo === 'string' && action.combo.length <= 50, 'Invalid key combo.')
+          await keyPress(action.combo)
+          break
+        case 'scroll':
+          check(Number.isFinite(action.amount), 'Scroll requires a numeric amount.')
+          await scroll(action.amount)
+          break
+        case 'wait':
+          await new Promise((r) => setTimeout(r, Math.min(action.ms || 500, 5000)))
+          break
+      }
+      // Small delay between actions for reliability.
+      await new Promise((r) => setTimeout(r, 200))
     }
-    // Small delay between actions for reliability.
-    await new Promise((r) => setTimeout(r, 200))
+  } finally {
+    executing = false
   }
 }
 
