@@ -643,6 +643,15 @@ test('non-command phrases return null from system matcher', () => {
   assert.equal(matchSystemCommand('tell me a joke'), null)
 })
 
+test('knot move-to-corner commands', () => {
+  assert.equal(local('move to top-left')?.system?.type, 'moveKnot')
+  assert.equal(local('move to top-right')?.system?.corner, 'top-right')
+  assert.equal(local('move to bottom-left')?.system?.corner, 'bottom-left')
+  assert.equal(local('move to bottom-right')?.system?.corner, 'bottom-right')
+  assert.equal(local('move to center')?.system?.corner, 'center')
+  assert.equal(local('move to centre')?.system?.corner, 'center')
+})
+
 // ── Recall commands ────────────────────────────────────────────
 test('recall commands match search phrases', () => {
   assert.equal(local('where did I put budget')?.recall?.action, 'search')
