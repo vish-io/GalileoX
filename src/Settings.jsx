@@ -82,7 +82,7 @@ export function Settings({ p, update, clear, initial, close }) {
             <label className="spread">
               Reasoning provider
               <select value={p.provider} onChange={(e) => patch({ provider: e.target.value })}>
-                <option value="Google">Google · Gemini Flash-Lite</option>
+                <option value="Google">Google · Gemini 3.5 Flash-Lite</option>
                 <option value="Groq">Groq · GPT-OSS 120B</option>
               </select>
             </label>

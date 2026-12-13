@@ -243,9 +243,24 @@ export function createSession(adapter) {
         )
       if (!image && mode === 'Auto') {
         check(text.length <= 512, 'Switch to Ask for longer questions.')
-        const route = classify(await call('Google', 'judge'), text, list)
-        log('Intent classified', provider, start, tokens)
-        tokens = undefined
+        let route
+        try {
+          route = classify(await call('Google', 'judge'), text, list)
+          log('Intent classified', provider, start, tokens)
+          tokens = undefined
+        } catch (e) {
+          // Decision API unavailable or rejected (400/403) — fall back
+          // to direct streaming answer instead of erroring out.
+          if (/400|403|Not Found|Invalid/.test(e.message)) {
+            const name = prefs.provider
+            const answer = await call(name, 'answer', { history: [], image })
+            history = [{ role: 'user', content: text }, { role: 'assistant', content: answer }]
+              .slice(-8)
+              .map((x) => ({ ...x, name }))
+            return done({ text: answer, follow: false }, 'Answered (Decision unavailable)')
+          }
+          throw e
+        }
         if (route.route === 'launch') return propose([{ kind: 'launch', target: route.target }])
         if (route.route === 'insert') return propose([{ kind: 'copy', text: route.text }])
         if (route.route === 'plan')

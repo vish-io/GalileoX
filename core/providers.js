@@ -61,7 +61,7 @@ export async function request({
     } else {
       url =
         google +
-        'models/gemini-3.1-flash-lite:' +
+        'models/gemini-3.5-flash-lite:' +
         (stream ? 'streamGenerateContent?alt=sse' : 'generateContent')
       const parts = [{ text }]
       if (image) parts.push({ inlineData: { mimeType: 'image/jpeg', data: image.split(',')[1] } })

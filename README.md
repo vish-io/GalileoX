@@ -36,7 +36,7 @@ For the **browser preview** use `npm run dev` instead. On a machine without Elec
 | Mode | Behavior |
 |---|---|
 | Auto | Exact tools and launches stay on-device. With cloud enabled, unmatched commands go to Google `gemini-decision-1` at `POST /v1beta/decisions`. A classified question or plan then goes to the configured brain. Plans include approved names and IDs, not app paths or URLs. |
-| Ask | Skip Decision and stream a read-only answer directly from Google Gemini 3.1 Flash-Lite or Groq GPT-OSS 120B. Groq alone works here. Follow up explicitly includes up to four recent text exchanges with that provider. |
+| Ask | Skip Decision and stream a read-only answer directly from Google Gemini 3.5 Flash-Lite or Groq GPT-OSS 120B. Groq alone works here. Follow up explicitly includes up to four recent text exchanges with that provider. |
 | Deep | Same read-only path with a larger completion budget and medium reasoning effort on Groq. |
 | Image | Google only, no classification or actions. No automatic rerouting on failure. |
 
