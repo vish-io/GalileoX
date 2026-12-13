@@ -257,12 +257,38 @@ export function createSession(adapter) {
         if (route.route === 'plan')
           return propose(planSteps(await call(prefs.provider, 'plan', { targets: list }), list))
       }
-      // "Show me" mode: explain what's on screen, never act, identify uncertainty.
+      // "Show me" mode: AI-driven annotation. The model returns structured
+      // coordinates — rings, underlines, rects, arrows — drawn on screen
+      // over the exact elements the user asked about.
       if (mode === 'Show') {
         check(image, 'Point at a screen or upload an image first.')
         check(prefs.cloud, 'Connect a provider in Settings to use Show me.')
-        const answer = await call('Google', 'show', { image })
-        return done({ text: answer, show: true }, 'Explained')
+        const result = await call('Google', 'show', { image })
+        const elements = Array.isArray(result?.elements) ? result.elements : []
+        const shapes = elements
+          .filter((e) => e.annotation && e.annotation.type)
+          .map((e) => {
+            const a = e.annotation
+            return { ...a, label: e.label, nextStep: e.nextStep, confidence: e.confidence }
+          })
+        const summary = result?.summary || (elements.length ? 'Found' : 'Not found')
+        // Build a text description for the answer card + TTS.
+        const description = elements.length
+          ? elements
+              .map(
+                (e) =>
+                  `${e.label}: ${e.description}${e.nextStep ? ` → ${e.nextStep}` : ''}`,
+              )
+              .join('\n')
+          : 'I could not identify what you asked about on this screen. Try a different question or re-capture.'
+        // Draw annotations on screen via the adapter (desktop only).
+        // Clear any previous annotations first.
+        await adapter.clearDraw?.()
+        if (shapes.length > 0) await adapter.draw?.(shapes)
+        return done(
+          { text: description, summary, show: true, shapes, elements },
+          'Annotated',
+        )
       }
       // "Hands" mode: AI sees the screen and proposes actions for review.
       // Like NUS Companion Hands — click, type, scroll. Always Google

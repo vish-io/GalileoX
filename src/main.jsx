@@ -90,7 +90,8 @@ function Dialog({ title, close, children }) {
   )
 }
 // Drawing overlay: transparent, click-through window that renders
-// annotation shapes (rings, underlines) over other windows.
+// AI-driven annotations over other windows. Like NUS "The Knot draws
+// on your screen" — rings, underlines, rects, arrows with labels.
 // Loaded in a separate BrowserWindow with hash '#overlay'.
 function Overlay() {
   const [shapes, setShapes] = useState([])
@@ -104,52 +105,147 @@ function Overlay() {
   return (
     <svg
       style={{ position: 'fixed', inset: 0, width: '100vw', height: '100vh', pointerEvents: 'none' }}
+      className="draw-overlay"
     >
       {shapes.map((s, i) => {
-        if (s.type === 'ring') {
-          return (
-            <circle
-              key={i}
-              cx={s.x}
-              cy={s.y}
-              r={s.radius || 30}
-              fill="none"
-              stroke="#658efd"
-              strokeWidth="3"
-              className="draw-ring"
-            />
-          )
-        }
-        if (s.type === 'underline') {
-          return (
-            <line
-              key={i}
-              x1={s.x1}
-              y1={s.y1}
-              x2={s.x2}
-              y2={s.y2}
-              stroke="#b59afc"
-              strokeWidth="3"
-              strokeLinecap="round"
-            />
-          )
-        }
-        if (s.type === 'rect') {
-          return (
-            <rect
-              key={i}
-              x={s.x}
-              y={s.y}
-              width={s.width}
-              height={s.height}
-              fill="none"
-              stroke="#658efd"
-              strokeWidth="2"
-              rx="4"
-            />
-          )
-        }
-        return null
+        const label = s.label
+        const color = s.confidence >= 0.8 ? '#658efd' : s.confidence >= 0.5 ? '#b59afc' : '#f59e0b'
+        // Place the label above the annotation.
+        const labelY =
+          s.type === 'ring'
+            ? s.y - (s.radius || 30) - 8
+            : s.type === 'rect'
+              ? s.y - 8
+              : s.type === 'underline' || s.type === 'arrow'
+                ? Math.min(s.y1, s.y2) - 8
+                : 0
+        const labelX =
+          s.type === 'ring'
+            ? s.x
+            : s.type === 'rect'
+              ? s.x + s.width / 2
+              : s.type === 'underline' || s.type === 'arrow'
+                ? (s.x1 + s.x2) / 2
+                : 0
+        return (
+          <g key={i} className="draw-annotation" style={{ animationDelay: `${i * 150}ms` }}>
+            {s.type === 'ring' && (
+              <>
+                <circle
+                  cx={s.x}
+                  cy={s.y}
+                  r={(s.radius || 30) + 6}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="2"
+                  opacity="0.3"
+                  className="draw-ring-outer"
+                />
+                <circle
+                  cx={s.x}
+                  cy={s.y}
+                  r={s.radius || 30}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="3"
+                  className="draw-ring"
+                />
+                <circle cx={s.x} cy={s.y} r="3" fill={color} className="draw-dot" />
+              </>
+            )}
+            {s.type === 'underline' && (
+              <line
+                x1={s.x1}
+                y1={s.y1 + 4}
+                x2={s.x2}
+                y2={s.y2 + 4}
+                stroke={color}
+                strokeWidth="3"
+                strokeLinecap="round"
+                className="draw-line"
+              />
+            )}
+            {s.type === 'rect' && (
+              <>
+                <rect
+                  x={s.x}
+                  y={s.y}
+                  width={s.width}
+                  height={s.height}
+                  fill={color}
+                  fillOpacity="0.08"
+                  stroke={color}
+                  strokeWidth="2"
+                  rx="6"
+                  className="draw-rect"
+                />
+                {/* Corner markers for precision */}
+                {[
+                  [s.x, s.y],
+                  [s.x + s.width, s.y],
+                  [s.x, s.y + s.height],
+                  [s.x + s.width, s.y + s.height],
+                ].map(([cx, cy], j) => (
+                  <circle key={j} cx={cx} cy={cy} r="3" fill={color} />
+                ))}
+              </>
+            )}
+            {s.type === 'arrow' && (
+              <>
+                <defs>
+                  <marker
+                    id={`arrow-${i}`}
+                    markerWidth="10"
+                    markerHeight="10"
+                    refX="8"
+                    refY="5"
+                    orient="auto"
+                  >
+                    <path d="M0,0 L10,5 L0,10 Z" fill={color} />
+                  </marker>
+                </defs>
+                <line
+                  x1={s.x1}
+                  y1={s.y1}
+                  x2={s.x2}
+                  y2={s.y2}
+                  stroke={color}
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  markerEnd={`url(#arrow-${i})`}
+                  className="draw-line"
+                />
+                <circle cx={s.x1} cy={s.y1} r="4" fill={color} className="draw-dot" />
+              </>
+            )}
+            {label && (
+              <g className="draw-label-group">
+                <rect
+                  x={labelX - (label.length * 3.5 + 6)}
+                  y={labelY - 16}
+                  width={label.length * 7 + 12}
+                  height="22"
+                  fill="rgba(10,10,10,0.92)"
+                  stroke={color}
+                  strokeWidth="1"
+                  rx="4"
+                />
+                <text
+                  x={labelX}
+                  y={labelY - 1}
+                  fill={color}
+                  fontSize="13"
+                  fontFamily="system-ui, sans-serif"
+                  fontWeight="600"
+                  textAnchor="middle"
+                  className="draw-label"
+                >
+                  {label}
+                </text>
+              </g>
+            )}
+          </g>
+        )
       })}
     </svg>
   )
@@ -227,8 +323,14 @@ function App() {
     call('cancel')
     answer((r) => (r?.partial ? { text: r.partial + '\n\nStopped.', provider: r.provider } : null))
   }
+  function dismiss() {
+    stop()
+    attach('')
+    if (native) call('clearDraw')
+  }
   function clear() {
     stop()
+    if (native) call('clearDraw')
     link(false)
     answer(null)
     set('')
@@ -622,7 +724,7 @@ function App() {
                   <img width="22" src={orb} alt="" />
                   <strong>{reply.provider || 'GalileoX'}</strong>
                   <span className="grow truncate">{reply.query}</span>
-                  <button aria-label="Dismiss result" onClick={stop}>
+                  <button aria-label="Dismiss result" onClick={dismiss}>
                     <X />
                   </button>
                 </div>
@@ -635,6 +737,9 @@ function App() {
                       (busy
                         ? (reply.stage || 'Working') + '…'
                         : 'Review before continuing · expires in 30 seconds')}
+                  {reply.show && reply.summary && (
+                    <div className="show-summary">{reply.summary}</div>
+                  )}
                   {reply.steps?.map((s, i) => (
                     <div key={i} className="step">
                       {s.kind === 'action' ? (
@@ -685,6 +790,17 @@ function App() {
                 </div>
                 <div className="row">
                   {!busy && reply.text && <CopyButton text={reply.text} />}
+                  {reply.show && reply.shapes?.length > 0 && (
+                    <button
+                      className="sub"
+                      onClick={() => call('clearDraw').then(() =>
+                        answer((r) => ({ ...r, shapes: [] })),
+                      )}
+                    >
+                      <X size={14} />
+                      Clear annotations
+                    </button>
+                  )}
                   {reply.suggest && (
                     <button
                       className="primary"

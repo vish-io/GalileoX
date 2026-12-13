@@ -270,6 +270,12 @@ async function start() {
       check(handsAvailable(), 'Hands is not available on this platform.')
       await executeActions(actions)
     },
+    async draw(shapes) {
+      drawShapes(shapes)
+    },
+    async clearDraw() {
+      clearDraw()
+    },
   })
   const ses = session.defaultSession
   ses.webRequest.onHeadersReceived((d, cb) =>

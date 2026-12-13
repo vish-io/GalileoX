@@ -68,7 +68,31 @@ try {
         status: 204,
         headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
       })
+    const gUrl = route.request().url()
     googleRequests.push(route.request().postDataJSON())
+    // Show mode uses generateContent (non-streaming JSON with annotations).
+    const isShow = gUrl.includes('generateContent') && !gUrl.includes('stream')
+    if (isShow) {
+      return route.fulfill({
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        contentType: 'application/json',
+        body: JSON.stringify({
+          candidates: [{
+            content: { parts: [{ text: JSON.stringify({
+              elements: [{
+                label: 'Save button',
+                description: 'Top-left of the toolbar.',
+                annotation: { type: 'ring', x: 120, y: 45, radius: 28 },
+                confidence: 0.95,
+                nextStep: 'Click the blue icon to save.',
+              }],
+              summary: 'Save button found',
+            }) }] },
+            finishReason: 'STOP',
+          }],
+        }),
+      })
+    }
     return route.fulfill({
       headers: { 'Access-Control-Allow-Origin': '*' },
       contentType: 'text/event-stream',
@@ -104,6 +128,25 @@ try {
   await button('Send to Google')
   await expect('Streamed answer')
   assert(googleRequests[0].contents[0].parts[1].inlineData)
+  await button('Dismiss result')
+  await page.waitForTimeout(500)
+  // Show mode: AI-driven annotation with structured coordinates.
+  page.setDefaultTimeout(8000)
+  await page.locator('.mode-pill').click()
+  await page.waitForTimeout(200)
+  await page.getByText('Explain what is on screen, never act').click()
+  await page.waitForTimeout(300)
+  await page.getByRole('button', { name: 'Point and ask' }).click()
+  await page.locator('input[type=file]').setInputFiles('public/icon.png')
+  await button('Use whole image')
+  await page.waitForTimeout(300)
+  await page.locator('.send').click()
+  await page.waitForTimeout(500)
+  await page.getByText('Save button found', { exact: false }).first().waitFor()
+  page.setDefaultTimeout(4000)
+  assert(
+    googleRequests.some((r) => r.generationConfig?.responseMimeType === 'application/json'),
+  )
   await page.setViewportSize({ width: 390, height: 844 })
   await button('Dismiss result')
   await button('Voice input')

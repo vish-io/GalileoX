@@ -42,6 +42,8 @@ function browser() {
     info: () => ({ model, desktop: false, secure: false, conflicts: [], handsAvailable: false }),
     removeModel,
     hands: async () => { throw Error('Hands requires the desktop app.') },
+    draw: async () => {},
+    clearDraw: async () => {},
     launch(t) {
       const tab = window.open('about:blank', '_blank')
       if (!tab) throw Error('Allow pop-ups to open this site.')

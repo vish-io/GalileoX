@@ -302,13 +302,69 @@ main.overlay {
 }
 .hands-step svg { width: 14px; height: 14px; }
 
-/* ── DRAW RING ANIMATION ──────────────────────────────────────── */
-@keyframes draw-ring-pulse {
-  0% { stroke-opacity: 1; stroke-width: 4; }
-  50% { stroke-opacity: 0.6; stroke-width: 6; }
-  100% { stroke-opacity: 1; stroke-width: 4; }
+/* ── DRAW OVERLAY ANIMATIONS ──────────────────────────────────── */
+.draw-overlay { z-index: 99999; }
+
+.draw-annotation {
+  opacity: 0;
+  animation: draw-fade-in 0.4s ease-out forwards;
 }
-.draw-ring { animation: draw-ring-pulse 1.5s ease-in-out infinite; }
+@keyframes draw-fade-in {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Ring: pulsing outer halo + steady inner ring */
+@keyframes draw-ring-pulse {
+  0%, 100% { stroke-opacity: 0.3; r: var(--r, 36); }
+  50% { stroke-opacity: 0.05; r: calc(var(--r, 36px) + 12px); }
+}
+.draw-ring-outer { animation: draw-ring-breathe 2s ease-in-out infinite; }
+@keyframes draw-ring-breathe {
+  0%, 100% { stroke-opacity: 0.3; stroke-width: 2; }
+  50% { stroke-opacity: 0.08; stroke-width: 8; }
+}
+.draw-ring { animation: draw-ring-steady 1.5s ease-in-out infinite; }
+@keyframes draw-ring-steady {
+  0%, 100% { stroke-width: 3; }
+  50% { stroke-width: 5; }
+}
+
+/* Underline and arrow lines: draw-in animation */
+.draw-line {
+  stroke-dasharray: 1000;
+  stroke-dashoffset: 1000;
+  animation: draw-line-draw 0.6s ease-out forwards;
+}
+@keyframes draw-line-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+/* Rect: subtle pulse */
+.draw-rect { animation: draw-rect-pulse 2s ease-in-out infinite; }
+@keyframes draw-rect-pulse {
+  0%, 100% { stroke-opacity: 1; fill-opacity: 0.08; }
+  50% { stroke-opacity: 0.7; fill-opacity: 0.15; }
+}
+
+/* Center dot: pulse */
+.draw-dot { animation: draw-dot-pulse 1s ease-in-out infinite; }
+@keyframes draw-dot-pulse {
+  0%, 100% { r: 3; opacity: 1; }
+  50% { r: 6; opacity: 0.6; }
+}
+
+/* Label: slide in from above */
+.draw-label-group {
+  opacity: 0;
+  animation: draw-label-slide 0.5s ease-out 0.2s forwards;
+}
+@keyframes draw-label-slide {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.draw-label { user-select: none; }
+
 .waves {
   position: absolute;
   width: 100vw;
@@ -820,4 +876,16 @@ input.display {
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+}
+
+/* ── SHOW MODE SUMMARY ────────────────────────────────────────── */
+.show-summary {
+  margin-top: var(--s2);
+  padding: var(--s1) var(--s3);
+  background: hsl(var(--primary) / 0.12);
+  border-left: 3px solid hsl(var(--primary));
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+  color: hsl(var(--primary));
 }

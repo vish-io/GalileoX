@@ -454,14 +454,36 @@ test('sensitive content blocks provider calls in cloud mode', async () => {
   await assert.rejects(s.submit('my password is hunter2', 'Ask'), /password/)
   assert.equal(s.calls.length, 0)
 })
+const showResponse = () =>
+  Response.json({
+    candidates: [{
+      content: { parts: [{ text: JSON.stringify({
+        elements: [{
+          label: 'Save button',
+          description: 'Top-left of the toolbar, blue icon.',
+          annotation: { type: 'ring', x: 120, y: 45, radius: 28 },
+          confidence: 0.95,
+          nextStep: 'Click the blue floppy disk icon to save.',
+        }],
+        summary: 'Save button found',
+      }) }] },
+      finishReason: 'STOP',
+    }],
+  })
+
 test('Show me mode requires image and cloud, explains without acting', async () => {
-  const s = setup({}, [googleResponse()])
+  const s = setup({}, [showResponse()])
   await assert.rejects(s.submit('where is the save button', 'Show'), /Point at a screen/)
   assert.equal(s.calls.length, 0)
   const r = await s.submit('where is save', 'Show', { image: 'data:image/jpeg;base64,YWJj' })
-  assert.equal(r.text, 'hello world')
+  assert.ok(r.text.includes('Save button'))
   assert.equal(r.show, true)
-  assert.equal(s.calls[0].url.includes('streamGenerateContent'), true)
+  assert.equal(r.shapes.length, 1)
+  assert.equal(r.shapes[0].type, 'ring')
+  assert.equal(r.shapes[0].x, 120)
+  assert.equal(r.summary, 'Save button found')
+  // Show mode uses non-streaming generateContent (JSON), not streamGenerateContent.
+  assert.equal(s.calls[0].url.includes('generateContent'), true)
   assert.equal(s.calls.length, 1)
 })
 test('master trust switch disables cloud, cancels and pauses', async () => {
