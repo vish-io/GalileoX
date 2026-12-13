@@ -127,3 +127,53 @@ export function smallTalkResponse(text) {
 
 // Initialize voice loading.
 load()
+
+// ── Fable voice — local high-quality voice selection ────────────
+// Like NUS "Fable": a local TTS voice that sounds natural.
+// We can't ship a 350MB neural voice, but we CAN prefer the best
+// available local voice on the system and configure it for warmth.
+// The "Fable" setting picks the most natural-sounding voice and
+// applies a slightly slower rate for clarity.
+
+let fableMode = false
+
+export function setFableMode(enabled) {
+  fableMode = !!enabled
+  if (fableMode) {
+    // Pick the most natural-sounding local voice available
+    const candidates = [
+      // macOS: Samantha is the closest to a natural voice
+      /samantha/i,
+      // Windows: Aria/Zira/Microsoft natural voices
+      /aria|zira|natural|jenny|avis/i,
+      // Google voices (Chromium built-in)
+      /google/i,
+      // Generic English natural voices
+      /natural|enhanced|premium/i,
+    ]
+    for (const pattern of candidates) {
+      const match = voices.find((v) => /^en/i.test(v.lang) && pattern.test(v.name))
+      if (match) {
+        preferred = match
+        // Fable speaks slightly slower for warmth and clarity
+        rate = Math.max(0.85, Math.min(rate, 0.95))
+        return
+      }
+    }
+  }
+}
+
+export function isFableMode() {
+  return fableMode
+}
+
+// Get the best available voice for a given language
+export function getBestVoiceForLanguage(lang) {
+  const langPattern = new RegExp('^' + lang.split('-')[0], 'i')
+  return (
+    voices.find((v) => langPattern.test(v.lang) && /natural|google|samantha|aria|zira/i.test(v.name)) ||
+    voices.find((v) => langPattern.test(v.lang)) ||
+    null
+  )
+}
+

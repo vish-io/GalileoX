@@ -679,7 +679,26 @@ async function start() {
       if (op === 'dictateType') {
         check(!host.status().paused && handsAvailable())
         check(typeof data?.text === 'string' && data.text.length <= 5000)
+        // Preserve clipboard — save before, restore after (NUS behavior).
+        // The type() function uses keystrokes, not clipboard, but some
+        // platform implementations may use clipboard paste for speed.
+        let savedClipboard = ''
+        try {
+          if (process.platform === 'darwin') {
+            savedClipboard = require('child_process').execSync('pbpaste', { encoding: 'utf-8' }).slice(0, 100000)
+          } else if (process.platform === 'win32') {
+            savedClipboard = require('child_process').execSync('powershell -c "Get-Clipboard"', { encoding: 'utf-8' }).slice(0, 100000)
+          } else {
+            savedClipboard = require('child_process').execSync('xclip -selection clipboard -o 2>/dev/null || true', { encoding: 'utf-8' }).slice(0, 100000)
+          }
+        } catch {}
         await type(data.text)
+        // Restore clipboard if it was changed
+        try {
+          if (savedClipboard && process.platform === 'darwin') {
+            require('child_process').execSync(`printf %s "${savedClipboard.replace(/"/g, '\\"')}" | pbcopy`)
+          }
+        } catch {}
         return { text: 'Typed.' }
       }
       // ── CURSOR POSITION ──

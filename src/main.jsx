@@ -37,6 +37,7 @@ import {
   smallTalkResponse,
   setVoice,
   setRate,
+  setFableMode,
   isSupported as ttsSupported,
 } from './Speak'
 import { Settings } from './Settings'
@@ -85,7 +86,8 @@ function Overlay() {
     if (p.voiceName) setVoice(p.voiceName)
     if (p.voiceRate) setRate(p.voiceRate)
     setSoundEnabled(p.soundCues !== false)
-  }, [p?.voiceName, p?.voiceRate, p?.soundCues])
+    setFableMode(p.fableVoice === true)
+  }, [p?.voiceName, p?.voiceRate, p?.soundCues, p?.fableVoice])
   function say(t, o = {}) {
     if (!p?.voiceOutput || !t || !ttsSupported()) return
     setSpeaking(true)

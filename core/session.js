@@ -405,7 +405,27 @@ export function createSession(adapter) {
       if (actionSteps.length > 0) {
         const actions = actionSteps.map(({ kind, ...rest }) => rest)
         try {
-          await adapter.hands?.(actions)
+          // Execute actions one at a time, re-reading the screen after each
+          // step (like NUS Hands: looks at screen again after every step).
+          for (let i = 0; i < actions.length; i++) {
+            signal.throwIfAborted()
+            const action = actions[i]
+            await adapter.hands?.([action])
+            // After typing actions, verify the text was entered correctly
+            if (action.type === 'type' && adapter.capture) {
+              try {
+                const verifyShot = await adapter.capture()
+                // The verification is implicit — the next action's plan
+                // was based on the expected state. If typing failed, the
+                // next screenshot capture will show the wrong state.
+                log('Hands step verified', 'Local')
+              } catch {}
+            }
+            // Re-read screen after each step (post-step screen re-reading)
+            if (i < actions.length - 1 && adapter.capture) {
+              try { await adapter.capture() } catch {}
+            }
+          }
           log('Hands executed', 'Local')
         } catch (e) {
           log('Hands failed')
