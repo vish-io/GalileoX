@@ -97,9 +97,6 @@ function App() {
     last = useRef(Date.now()),
     out = useRef()
   const refresh = () => call('status').then((s) => { update(s); return s })
-  function cancelAutoCollapse() {
-    if (native) call('cancelCollapse')
-  }
   const focus = () => requestAnimationFrame(() => input.current?.focus())
   function settings(t) {
     if (busy || voice || reply?.id) stop()
@@ -208,10 +205,6 @@ function App() {
       if (result.tool) {
         answer(null)
         launch(result.tool, result.seconds)
-        if (native) call('autoCollapse', { ms: 1200 })
-      } else if (result.provider === 'Local' && !result.follow && !result.id) {
-        answer({ ...result, query })
-        if (native) call('autoCollapse', { ms: 2000 })
       } else answer({ ...result, query })
     } catch (e) {
       if (id === session.current) {
@@ -390,7 +383,7 @@ function App() {
           <img src="./mark.svg" alt="" />
           Galileo<span>X</span>
         </button>
-        <div className="grow drag-region" />
+        <div className="grow" />
         <button
           className="status"
           aria-label={paused ? 'Paused' : p.cloud ? 'Cloud enabled' : 'Local mode'}
@@ -593,10 +586,7 @@ function App() {
                     }
                     value={text}
                     readOnly={!!voice}
-                    onChange={(e) => {
-                      set(e.target.value)
-                      cancelAutoCollapse()
-                    }}
+                    onChange={(e) => set(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault()

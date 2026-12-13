@@ -81,20 +81,18 @@ async function start() {
     preload: join(root, 'desktop/preload.cjs'),
   }
   const win = new BrowserWindow({
-    width: 460,
-    height: 560,
-    minWidth: 360,
-    minHeight: 400,
+    width: 1280,
+    height: 832,
+    minWidth: 760,
+    minHeight: 600,
     icon,
-    backgroundColor: '#0d113000',
+    backgroundColor: '#0a0a0a',
     autoHideMenuBar: true,
-    frame: false,
-    transparent: true,
-    alwaysOnTop: true,
-    hasShadow: true,
-    skipTaskbar: true,
-    resizable: true,
-    visibleOnAllWorkspaces: process.platform === 'darwin',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: process.platform === 'win32'
+      ? { color: '#0a0a0a', symbolColor: '#888888', height: 40 }
+      : undefined,
+    trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 16 } : undefined,
     webPreferences: prefs,
   })
   let autoCollapseTimer = null
