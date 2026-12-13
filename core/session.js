@@ -31,6 +31,9 @@ const defaults = () => ({
   voiceOutput: true,
   voiceRate: 1,
   voiceName: '',
+  hands: false,
+  dictation: false,
+  dictationShortcut: 'Super+Control+Space',
 })
 export function createSession(adapter) {
   let prefs = { ...defaults(), ...adapter.read() },
@@ -76,7 +79,7 @@ export function createSession(adapter) {
       typeof text === 'string' &&
         text.trim().length &&
         text.length <= 6000 &&
-        ['Auto', 'Ask', 'Deep', 'Show'].includes(mode),
+        ['Auto', 'Ask', 'Deep', 'Show', 'Hands'].includes(mode),
     )
     text = text.trim()
     const start = performance.now()
@@ -93,11 +96,11 @@ export function createSession(adapter) {
       log(title, provider, start, tokens, firstText)
       return { ...data, provider }
     }
-    function propose(steps) {
+    function propose(steps, note) {
       signal.throwIfAborted()
       const id = crypto.randomUUID()
       pending = { id, steps, expires: Date.now() + 30000 }
-      return done({ steps, id }, 'Review requested')
+      return done({ steps, id, note }, 'Review requested')
     }
     async function call(name, kind, options = {}) {
       signal.throwIfAborted()
@@ -261,6 +264,21 @@ export function createSession(adapter) {
         const answer = await call('Google', 'show', { image })
         return done({ text: answer, show: true }, 'Explained')
       }
+      // "Hands" mode: AI sees the screen and proposes actions for review.
+      // Like NUS Companion Hands — click, type, scroll. Always Google
+      // (multimodal). Actions are reviewed before execution.
+      if (mode === 'Hands') {
+        check(image, 'Capture the screen first (Point and ask icon).')
+        check(prefs.cloud, 'Connect Google in Settings to use Hands.')
+        check(adapter.info?.().desktop || adapter.info?.().handsAvailable, 'Hands requires the desktop app.')
+        const result = await call('Google', 'hands', { image })
+        const actions = Array.isArray(result?.actions) ? result.actions : []
+        check(actions.length > 0, result?.note || 'No actions to perform. Try a different request.')
+        return propose(
+          actions.map((a) => ({ kind: 'action', ...a })),
+          result.note || `${actions.length} action(s) planned`,
+        )
+      }
       // PRD: "Groq or Google streams answers and drafts."
       // User selects their reasoning brain in Settings. Images always
       // use Google (multimodal). Default provider is Groq per PRD
@@ -303,6 +321,19 @@ export function createSession(adapter) {
       )
       const signal = turn.signal,
         receipts = []
+      // Check if this is a Hands action plan.
+      const actionSteps = plan.steps.filter((s) => s.kind === 'action')
+      if (actionSteps.length > 0) {
+        const actions = actionSteps.map(({ kind, ...rest }) => rest)
+        try {
+          await adapter.hands?.(actions)
+          log('Hands executed', 'Local')
+        } catch (e) {
+          log('Hands failed')
+          throw new Error('Hands action failed: ' + e.message)
+        }
+        return { text: `Done. ${actions.length} action(s) executed on screen.` }
+      }
       for (const step of plan.steps) {
         signal.throwIfAborted()
         if (step.kind !== 'launch') continue
@@ -358,7 +389,7 @@ export function createSession(adapter) {
         history = []
         break
       case 'settings': {
-        const { provider, cloud, limit, shortcut, point, talk, voiceOutput, voiceRate, voiceName } =
+        const { provider, cloud, limit, shortcut, point, talk, voiceOutput, voiceRate, voiceName, hands, dictation, dictationShortcut } =
           data
         check(
           ['Google', 'Groq'].includes(provider) &&
@@ -380,6 +411,9 @@ export function createSession(adapter) {
           voiceOutput: voiceOutput !== false,
           voiceRate: typeof voiceRate === 'number' ? Math.max(0.5, Math.min(2, voiceRate)) : 1,
           voiceName: typeof voiceName === 'string' ? voiceName : '',
+          hands: hands === true,
+          dictation: dictation === true,
+          dictationShortcut: typeof dictationShortcut === 'string' ? dictationShortcut : 'Super+Control+Space',
         })
         history = []
         save()

@@ -39,8 +39,9 @@ function browser() {
     key: (name) => keys[name],
     setKey: (name, v) => (keys[name] = v),
     emit: (v) => listeners.forEach((fn) => fn(v)),
-    info: () => ({ model, desktop: false, secure: false, conflicts: [] }),
+    info: () => ({ model, desktop: false, secure: false, conflicts: [], handsAvailable: false }),
     removeModel,
+    hands: async () => { throw Error('Hands requires the desktop app.') },
     launch(t) {
       const tab = window.open('about:blank', '_blank')
       if (!tab) throw Error('Allow pop-ups to open this site.')

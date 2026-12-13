@@ -25,6 +25,7 @@ import {
   ScanEye,
   Volume2,
   VolumeX,
+  MousePointerClick,
 } from 'lucide-react'
 import '@fontsource-variable/manrope/index.css'
 import './style.css'
@@ -56,6 +57,7 @@ const modes = [
   ['Ask', MessageCircle, 'Direct, read-only answers'],
   ['Deep', Brain, 'Longer answers, more reasoning on Groq'],
   ['Show', ScanEye, 'Explain what is on screen, never act'],
+  ['Hands', MousePointerClick, 'Act on screen: click, type, scroll'],
 ]
 function Dialog({ title, close, children }) {
   const ref = useRef()
@@ -87,6 +89,71 @@ function Dialog({ title, close, children }) {
     </dialog>
   )
 }
+// Drawing overlay: transparent, click-through window that renders
+// annotation shapes (rings, underlines) over other windows.
+// Loaded in a separate BrowserWindow with hash '#overlay'.
+function Overlay() {
+  const [shapes, setShapes] = useState([])
+  useEffect(() => {
+    const unsub = bridge.subscribe((v) => {
+      if (v.shapes !== undefined) setShapes(v.shapes)
+    })
+    return unsub
+  }, [])
+  if (!shapes.length) return null
+  return (
+    <svg
+      style={{ position: 'fixed', inset: 0, width: '100vw', height: '100vh', pointerEvents: 'none' }}
+    >
+      {shapes.map((s, i) => {
+        if (s.type === 'ring') {
+          return (
+            <circle
+              key={i}
+              cx={s.x}
+              cy={s.y}
+              r={s.radius || 30}
+              fill="none"
+              stroke="#658efd"
+              strokeWidth="3"
+              className="draw-ring"
+            />
+          )
+        }
+        if (s.type === 'underline') {
+          return (
+            <line
+              key={i}
+              x1={s.x1}
+              y1={s.y1}
+              x2={s.x2}
+              y2={s.y2}
+              stroke="#b59afc"
+              strokeWidth="3"
+              strokeLinecap="round"
+            />
+          )
+        }
+        if (s.type === 'rect') {
+          return (
+            <rect
+              key={i}
+              x={s.x}
+              y={s.y}
+              width={s.width}
+              height={s.height}
+              fill="none"
+              stroke="#658efd"
+              strokeWidth="2"
+              rx="4"
+            />
+          )
+        }
+        return null
+      })}
+    </svg>
+  )
+}
 function App() {
   const [p, update] = useState(),
     [tab, page] = useState('Companion'),
@@ -100,12 +167,14 @@ function App() {
     [busy, wait] = useState(false),
     [voice, speak] = useState(''),
     [speaking, setSpeaking] = useState(false),
+    [dictating, setDictating] = useState(false),
     [note, write] = useState(''),
     [timer, setTimer] = useState({ left: 300 }),
     [follow, link] = useState(false)
   const input = useRef(),
     session = useRef(0),
     mic = useRef(),
+    dictMic = useRef(),
     held = useRef(false),
     voiceId = useRef(0),
     last = useRef(Date.now()),
@@ -149,6 +218,11 @@ function App() {
     session.current++
     stopVoice()
     stopSpeakingAll()
+    if (dictating) {
+      dictMic.current?.(true)
+      setDictating(false)
+      dictMic.current = null
+    }
     wait(false)
     call('cancel')
     answer((r) => (r?.partial ? { text: r.partial + '\n\nStopped.', provider: r.provider } : null))
@@ -225,6 +299,47 @@ function App() {
           mic.current = null
           answer({ error: message })
         }
+      },
+    )
+  }
+  // Dictation: like NUS Ctrl+Win. Record, transcribe, type into any app.
+  // The GalileoX window stays in the background so the focused app
+  // receives the typed text.
+  function dictation() {
+    if (!p.model) return // No model — can't transcribe
+    if (dictating) {
+      // Stop: finalize recording, transcribe, type into focused window.
+      dictMic.current?.()
+      return
+    }
+    if (busy || voice) return
+    const id = ++voiceId.current
+    setDictating(true)
+    stopSpeakingAll()
+    dictMic.current = record(
+      (state) => {
+        if (id !== voiceId.current) return
+        if (!state) {
+          setDictating(false)
+          dictMic.current = null
+        }
+      },
+      async (t, final) => {
+        if (id !== voiceId.current || !final) return
+        // Type the transcribed text into whatever window has focus.
+        try {
+          await call('dictateType', { text: t })
+        } catch (e) {
+          answer({ error: 'Dictation failed: ' + e.message })
+        }
+        setDictating(false)
+        dictMic.current = null
+      },
+      (message) => {
+        if (id !== voiceId.current) return
+        setDictating(false)
+        dictMic.current = null
+        answer({ error: 'Dictation: ' + message })
       },
     )
   }
@@ -358,6 +473,12 @@ function App() {
         case 'talk':
           if (!dialog) listen()
           break
+        case 'dictate':
+          dictation()
+          break
+        case 'draw':
+          if (v.shapes) setShapes(v.shapes)
+          break
         default:
           if (busy) answer((old) => ({ ...old, ...v }))
       }
@@ -484,6 +605,12 @@ function App() {
       ) : (
         <main className="overlay">
           <div className="palette">
+            {dictating && (
+              <div className="dictation-banner">
+                <Volume2 size={16} />
+                Dictating — speak, then press the shortcut again to type into your app
+              </div>
+            )}
             {!reply && (
               <div className="orb-row">
                 <Orb active={!!voice || speaking} speaking={speaking} />
@@ -510,7 +637,22 @@ function App() {
                         : 'Review before continuing · expires in 30 seconds')}
                   {reply.steps?.map((s, i) => (
                     <div key={i} className="step">
-                      {s.kind === 'launch' ? (
+                      {s.kind === 'action' ? (
+                        <span className="hands-step">
+                          <MousePointerClick size={14} />
+                          {s.type === 'click'
+                            ? `Click at (${s.x}, ${s.y})`
+                            : s.type === 'type'
+                              ? `Type: "${s.text}"`
+                              : s.type === 'key'
+                                ? `Press: ${s.combo}`
+                                : s.type === 'scroll'
+                                  ? `Scroll ${s.amount > 0 ? 'down' : 'up'} ${Math.abs(s.amount)}`
+                                  : s.type === 'wait'
+                                    ? `Wait ${s.ms}ms`
+                                    : s.type}
+                        </span>
+                      ) : s.kind === 'launch' ? (
                         `Launch ${s.target.name} · ${s.target.url || s.target.path || 'Built-in tool'}`
                       ) : s.kind === 'manual' ? (
                         'Manual: ' + s.instruction
@@ -665,6 +807,7 @@ function App() {
                             choose(name)
                             toggle(false)
                             link(false)
+                            if (name === 'Hands' && !image) point()
                           }}
                         >
                           <I />
@@ -853,6 +996,8 @@ createRoot(document.getElementById('root')).render(
     <button className="widget" onClick={() => call('show')} aria-label="Open GalileoX">
       <img src={orb} alt="" />
     </button>
+  ) : location.hash === '#overlay' && native ? (
+    <Overlay />
   ) : (
     <App />
   ),

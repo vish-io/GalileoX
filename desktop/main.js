@@ -25,6 +25,7 @@ import { join, extname, basename } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createSession } from '../core/session.js'
 import { check, safeUrl } from '../core/policy.js'
+import { click, type, scroll, keyPress, executeActions, handsAvailable } from './hands.mjs'
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else
@@ -69,7 +70,9 @@ async function start() {
     conflicts = [],
     quitting = false,
     widget,
-    capturing = false
+    capturing = false,
+    overlayWin = null,
+    dictating = false
   const icon = nativeImage.createFromPath(join(root, 'dist/icon.png'))
   const tray = new Tray(icon.resize({ width: 20, height: 20 }))
   tray.setToolTip('GalileoX')
@@ -246,7 +249,7 @@ async function start() {
       keys[name] = value
     },
     emit: send,
-    info: () => ({ desktop: true, secure, model: existsSync(model), conflicts }),
+    info: () => ({ desktop: true, secure, model: existsSync(model), conflicts, handsAvailable: handsAvailable() }),
     removeModel,
     discover,
     async pick(name, path) {
@@ -287,6 +290,10 @@ async function start() {
         })
         child.unref()
       } else check(!(await shell.openPath(t.path)), 'Launch failed. Check the selected application.')
+    },
+    async hands(actions) {
+      check(handsAvailable(), 'Hands is not available on this platform.')
+      await executeActions(actions)
     },
   })
   const ses = session.defaultSession
@@ -358,14 +365,59 @@ async function start() {
     }
     widget.showInactive()
   }
+  // ── DRAWING OVERLAY (click-through, transparent) ──────────────
+  // Used for Draw-on-screen: rings, underlines over other windows.
+  function getOverlay() {
+    if (overlayWin && !overlayWin.isDestroyed()) return overlayWin
+    const display = screen.getPrimaryDisplay()
+    const { width, height } = display.bounds
+    overlayWin = new BrowserWindow({
+      x: display.bounds.x,
+      y: display.bounds.y,
+      width,
+      height,
+      transparent: true,
+      frame: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      fullscreenable: false,
+      show: false,
+      hasShadow: false,
+      webPreferences: { ...prefs, sandbox: true },
+    })
+    overlayWin.setIgnoreMouseEvents(true, { forward: false })
+    overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    overlayWin.setAlwaysOnTop(true, 'screen-saver')
+    guard(overlayWin)
+    overlayWin.loadFile(entry, { hash: 'overlay' })
+    return overlayWin
+  }
+  function drawShapes(shapes) {
+    const ov = getOverlay()
+    if (!shapes || shapes.length === 0) {
+      ov.hide()
+      return
+    }
+    ov.showInactive()
+    ov.webContents.send('draw', { shapes })
+  }
+  function clearDraw() {
+    if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) {
+      overlayWin.webContents.send('draw', { shapes: [] })
+      overlayWin.hide()
+    }
+  }
   screen.on('display-removed', () => {
     if (widget?.isVisible()) collapse()
+    clearDraw()
   })
   function register() {
     const p = host.status()
     globalShortcut.unregisterAll()
     conflicts = []
-    if (!p.paused)
+    if (!p.paused) {
       for (const [key, action] of [
         [p.shortcut, 'focus'],
         [p.point, 'point'],
@@ -383,6 +435,17 @@ async function start() {
         } catch {}
         conflicts.push(key)
       }
+      // Dictation shortcut (Ctrl+Win by default, like NUS).
+      // Hold to record, release to type into any app.
+      if (p.dictation && handsAvailable()) {
+        const dictKey = p.dictationShortcut || 'Super+Control+Space'
+        try {
+          globalShortcut.register(dictKey, () => {
+            send({ action: 'dictate' })
+          })
+        } catch {}
+      }
+    }
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: 'Show GalileoX', click: show },
@@ -474,6 +537,34 @@ async function start() {
       if (op === 'transcribe') {
         check(!host.status().paused)
         return await transcribe(data)
+      }
+      // ── HANDS: execute screen actions (click, type, scroll, key) ──
+      if (op === 'hands') {
+        check(!host.status().paused && handsAvailable())
+        check(Array.isArray(data?.actions), 'Provide actions to execute.')
+        // Safety: never execute actions on password/secure fields.
+        await executeActions(data.actions)
+        return { text: 'Done. ' + data.actions.length + ' action(s) executed.' }
+      }
+      // ── DRAW ON SCREEN: show/hide annotation overlay ──
+      if (op === 'draw') {
+        drawShapes(data?.shapes || [])
+        return {}
+      }
+      if (op === 'clearDraw') {
+        clearDraw()
+        return {}
+      }
+      // ── DICTATION: type transcribed text into focused window ──
+      if (op === 'dictateType') {
+        check(!host.status().paused && handsAvailable())
+        check(typeof data?.text === 'string' && data.text.length <= 5000)
+        await type(data.text)
+        return { text: 'Typed.' }
+      }
+      // ── CURSOR POSITION ──
+      if (op === 'cursor') {
+        return screen.getCursorScreenPoint()
       }
       if (op === 'removeModel') {
         await removeModel()

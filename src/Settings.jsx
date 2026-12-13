@@ -209,6 +209,50 @@ export function Settings({ p, update, clear, initial, close }) {
                 </button>
               </>
             )}
+            <h3>Hands — act on screen</h3>
+            <label className="spread">
+              Enable Hands
+              <input
+                type="checkbox"
+                checked={p.hands === true}
+                onChange={(e) => patch({ hands: e.target.checked })}
+              />
+            </label>
+            <small>
+              Like NUS Companion Hands: the AI sees your screen and proposes clicks,
+              typing and scrolling. Every action is reviewed before it runs — nothing
+              happens without your approval. Never touches password fields or payments.
+              {p.handsAvailable
+                ? ' Available on this device.'
+                : ' Requires the desktop app.'}
+            </small>
+            <h3>Dictation — type by voice</h3>
+            <label className="spread">
+              Enable dictation shortcut
+              <input
+                type="checkbox"
+                checked={p.dictation === true}
+                onChange={(e) => patch({ dictation: e.target.checked })}
+              />
+            </label>
+            <small>
+              Hold the dictation shortcut in any app with a text box, speak, press
+              again — your words are typed where your cursor is. Like NUS Ctrl+Win.
+              Works offline with the local speech model.
+            </small>
+            {p.dictation && (
+              <label className="spread">
+                Dictation shortcut
+                <select
+                  value={p.dictationShortcut || 'Super+Control+Space'}
+                  onChange={(e) => patch({ dictationShortcut: e.target.value })}
+                >
+                  <option value="Super+Control+Space">Ctrl + Win + Space</option>
+                  <option value="Super+Control+D">Ctrl + Win + D</option>
+                  <option value="Super+Control+T">Ctrl + Win + T</option>
+                </select>
+              </label>
+            )}
             <h3>On-device transcription</h3>
             <p>Whisper.cpp · Tiny English · 75 MiB</p>
             <small>
@@ -395,7 +439,15 @@ export function Settings({ p, update, clear, initial, close }) {
                 <span>{p.conflicts.length ? `Conflict: ${p.conflicts.join(', ')}` : 'All registered'}</span>
               </div>
               <div className="diag-item">
-                <strong>Shortcuts</strong>
+                <strong>Hands</strong>
+                <span>{p.hands ? 'Enabled' : 'Disabled'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Dictation</strong>
+                <span>{p.dictation ? 'Enabled' : 'Disabled'}</span>
+              </div>
+              <div className="diag-item">
+                <strong>Apps</strong>
                 <span>{p.targets.length} apps · {p.routines?.length || 0} routines</span>
               </div>
             </div>
