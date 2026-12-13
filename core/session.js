@@ -17,7 +17,7 @@ const today = () => new Date().toISOString().slice(0, 10)
 const defaults = () => ({
   targets: [],
   routines: [],
-  provider: 'Google',
+  provider: 'Groq',
   cloud: false,
   limit: 50,
   day: today(),
@@ -243,24 +243,9 @@ export function createSession(adapter) {
         )
       if (!image && mode === 'Auto') {
         check(text.length <= 512, 'Switch to Ask for longer questions.')
-        let route
-        try {
-          route = classify(await call('Google', 'judge'), text, list)
-          log('Intent classified', provider, start, tokens)
-          tokens = undefined
-        } catch (e) {
-          // Decision API unavailable or rejected (400/403) — fall back
-          // to direct streaming answer instead of erroring out.
-          if (/400|403|Not Found|Invalid/.test(e.message)) {
-            const name = prefs.provider
-            const answer = await call(name, 'answer', { history: [], image })
-            history = [{ role: 'user', content: text }, { role: 'assistant', content: answer }]
-              .slice(-8)
-              .map((x) => ({ ...x, name }))
-            return done({ text: answer, follow: false }, 'Answered (Decision unavailable)')
-          }
-          throw e
-        }
+        const route = classify(await call('Google', 'judge'), text, list)
+        log('Intent classified', provider, start, tokens)
+        tokens = undefined
         if (route.route === 'launch') return propose([{ kind: 'launch', target: route.target }])
         if (route.route === 'insert') return propose([{ kind: 'copy', text: route.text }])
         if (route.route === 'plan')
@@ -273,6 +258,10 @@ export function createSession(adapter) {
         const answer = await call('Google', 'show', { image })
         return done({ text: answer, show: true }, 'Explained')
       }
+      // PRD: "Groq or Google streams answers and drafts."
+      // User selects their reasoning brain in Settings. Images always
+      // use Google (multimodal). Default provider is Groq per PRD
+      // "Groq if enabled" for text answers and drafts.
       const name = image ? 'Google' : prefs.provider
       const context =
         follow && !image && history.at(-1)?.name === name

@@ -119,13 +119,30 @@ export async function request({
           : Date.parse(after) - Date.now()
       throw error
     }
-    check(
-      response.ok,
-      `${provider} ${response.status}: ` +
-        ([400, 401, 403].includes(response.status)
-          ? 'Check key, model and API access.'
-          : 'Request failed. Try again later.'),
-    )
+    if (!response.ok) {
+      let detail = ''
+      try {
+        const errBody = await response.json()
+        detail = errBody?.error?.message || JSON.stringify(errBody)?.slice(0, 300) || ''
+      } catch {
+        try {
+          detail = (await response.text())?.slice(0, 300) || ''
+        } catch {
+          /* ignore */
+        }
+      }
+      const hint =
+        response.status === 400 && judge
+          ? 'Google Decision API rejected the request. Ensure your API key is from Google AI Studio (not Vertex AI) and has access to gemini-decision-1.'
+          : response.status === 400
+            ? 'Check key, model and API access.'
+            : response.status === 401
+              ? 'Invalid API key. Re-enter it in Settings → Providers.'
+              : response.status === 403
+                ? 'API key lacks access to this model. Check your key permissions.'
+                : 'Request failed. Try again later.'
+      throw new Error(`${provider} ${response.status}: ${hint}${detail ? ' (' + detail + ')' : ''}`)
+    }
     if (judge) {
       const result = await response.json()
       usage(result.usage?.total_tokens)

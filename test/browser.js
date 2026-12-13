@@ -55,17 +55,20 @@ try {
   await page.getByLabel('Google API key').fill('test-key-only')
   await page.getByRole('button', { name: 'Save' }).first().click()
   await expect('Key saved.')
+  await page.getByLabel('Groq API key').fill('test-groq-key')
+  await page.getByRole('button', { name: 'Save' }).nth(1).click()
+  await expect('Key saved.')
   await page.getByLabel('Enable cloud requests').check()
   await button('Close')
   await expect('Cloud')
-  let requests = []
+  let googleRequests = [], groqRequests = []
   await page.route('https://generativelanguage.googleapis.com/**', (route) => {
     if (route.request().method() === 'OPTIONS')
       return route.fulfill({
         status: 204,
         headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
       })
-    requests.push(route.request().postDataJSON())
+    googleRequests.push(route.request().postDataJSON())
     return route.fulfill({
       headers: { 'Access-Control-Allow-Origin': '*' },
       contentType: 'text/event-stream',
@@ -74,20 +77,33 @@ try {
   })
   await button('Auto')
   await page.getByText('Direct, read-only answers').click()
+  await page.route('https://api.groq.com/**', (route) => {
+    if (route.request().method() === 'OPTIONS')
+      return route.fulfill({
+        status: 204,
+        headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+      })
+    groqRequests.push(route.request().postDataJSON())
+    return route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      contentType: 'text/event-stream',
+      body: 'data: {"choices":[{"delta":{"content":"Streamed answer"}}]}\r\n\r\ndata: [DONE]\r\n\r\n',
+    })
+  })
   await submit('Explain this')
   await expect('Streamed answer')
   await button('Follow up')
   await submit('More')
   await expect('Streamed answer')
-  assert.equal(requests[1].contents.length, 3)
+  assert.equal(groqRequests[1].messages.length, 4)
   await button('Dismiss result')
   await page.getByRole('button', { name: 'Point and ask' }).click()
   await page.locator('input[type=file]').setInputFiles('public/icon.png')
   await button('Use whole image')
-  assert.equal(requests.length, 2)
+  assert.equal(googleRequests.length, 0)
   await button('Send to Google')
   await expect('Streamed answer')
-  assert(requests[2].contents[0].parts[1].inlineData)
+  assert(googleRequests[0].contents[0].parts[1].inlineData)
   await page.setViewportSize({ width: 390, height: 844 })
   await button('Dismiss result')
   await button('Voice input')

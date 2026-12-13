@@ -180,7 +180,7 @@ test('compound request: exactly two calls, nonstreaming plan, no application pat
   assert.equal(s.launches.length, 0)
 })
 test('stream answers with explicit follow-up and usage, not thoughts', async () => {
-  const s = setup({}, [googleResponse(), googleResponse(), googleResponse()])
+  const s = setup({ provider: 'Google' }, [googleResponse(), googleResponse(), googleResponse()])
   const first = await s.submit('Sensitive conversation', 'Ask')
   assert.equal(first.text, 'hello world')
   assert.equal(s.status().activity[0].tokens, 25)
