@@ -253,17 +253,13 @@ async function start() {
     discover,
     async pick(name, path) {
       if (path) {
-        const target = identity(path)
-        const { response } = await dialog.showMessageBox(win, {
-          type: 'question',
-          message: `Allow “Open ${name}” to launch this app?`,
-          detail: target.path,
-          buttons: ['Cancel', 'Allow'],
-          defaultId: 0,
-          cancelId: 0,
-        })
-        if (response === 1) return { ...target, kind: 'app' }
-        return
+        // Quick path: validate identity, skip OS dialog (user already approved in-app).
+        try {
+          const target = identity(path)
+          return { ...target, kind: 'app' }
+        } catch {
+          return
+        }
       }
       const { filePaths, canceled } = await dialog.showOpenDialog(win, {
         title: 'Approve application',

@@ -445,12 +445,14 @@ function App() {
                   </button>
                 </div>
                 <div className="output" ref={out}>
-                  {reply.error ||
-                    reply.text ||
-                    reply.partial ||
-                    (busy
-                      ? (reply.stage || 'Working') + '…'
-                      : 'Review before continuing · expires in 30 seconds')}
+                  {reply.suggest
+                    ? `“${reply.suggest.found}” is installed but not approved yet. Approve it to launch with “Open ${reply.suggest.name}” from now on.`
+                    : reply.error ||
+                      reply.text ||
+                      reply.partial ||
+                      (busy
+                        ? (reply.stage || 'Working') + '…'
+                        : 'Review before continuing · expires in 30 seconds')}
                   {reply.steps?.map((s, i) => (
                     <div key={i} className="step">
                       {s.kind === 'launch' ? (
@@ -486,6 +488,26 @@ function App() {
                 </div>
                 <div className="row">
                   {!busy && reply.text && <CopyButton text={reply.text} />}
+                  {reply.suggest && (
+                    <button
+                      className="primary"
+                      onClick={async () => {
+                        try {
+                          await call('quickApprove', {
+                            name: reply.suggest.name,
+                            path: reply.suggest.path,
+                          })
+                          answer(null)
+                          refresh()
+                        } catch (e) {
+                          answer({ error: e.message, query: reply.query })
+                        }
+                      }}
+                    >
+                      <Check />
+                      Approve & launch {reply.suggest.name}
+                    </button>
+                  )}
                   {reply.error && mode === 'Auto' && /^open /i.test(text) && (
                     <button className="sub" onClick={() => nav('Apps & sites')}>
                       Apps & sites

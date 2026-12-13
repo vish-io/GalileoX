@@ -205,6 +205,20 @@ function Discovery({ update }) {
       setBusy(false)
     }
   }
+  async function approveAll() {
+    setBusy(true)
+    setError('')
+    try {
+      const toApprove = filtered.slice(0, 20).map((a) => ({ name: a.name, path: a.path }))
+      await call('approveAll', { apps: toApprove })
+      setAdded(Object.fromEntries(toApprove.map((a) => [a.path, true])))
+      update(await call('status'))
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
   const filtered = (results || []).filter((a) =>
     a.name.toLowerCase().includes(query.toLowerCase()),
   )
@@ -215,6 +229,12 @@ function Discovery({ update }) {
           <Sparkles />
           {busy ? 'Scanning…' : results ? 'Scan again' : 'Discover installed apps'}
         </button>
+        {results && filtered.length > 0 && (
+          <button className="primary" onClick={approveAll} disabled={busy}>
+            <Check />
+            Approve all ({Math.min(filtered.length, 20)})
+          </button>
+        )}
       </div>
       {error && <small className="error">{error}</small>}
       {results && (

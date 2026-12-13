@@ -13,6 +13,7 @@ import {
   parseConversation,
   routineTargets,
   sensitive,
+  isCommonApp,
 } from '../core/policy.js'
 import { events, request } from '../core/providers.js'
 const target = { kind: 'site', id: 'docs', name: 'Docs', url: 'https://example.org/' }
@@ -389,6 +390,64 @@ test('sensitive content detection blocks passwords, cards and SSNs', () => {
   assert.equal(sensitive('what is the weather'), null)
   assert.equal(sensitive('open calculator'), null)
   assert.equal(sensitive('explain quantum computing'), null)
+})
+test('auto-suggest offers one-click approval for common installed apps', async () => {
+  const discovered = [{ name: 'Google Chrome', path: '/usr/bin/google-chrome' }]
+  const engine = createSession({
+    read: () => ({ cloud: false }),
+    write: () => {},
+    info: () => ({}),
+    key: () => null,
+    setKey: () => {},
+    emit: () => {},
+    launch: () => {},
+    discover: async () => discovered,
+  })
+  // "open chrome" is a common app, not approved → should suggest
+  const result = await engine.invoke('submit', { text: 'open chrome', mode: 'Auto' })
+  assert.ok(result.suggest, 'should return a suggest object')
+  assert.equal(result.suggest.name, 'chrome')
+  assert.equal(result.suggest.path, '/usr/bin/google-chrome')
+})
+test('auto-suggest does not trigger for compound or negated commands', async () => {
+  const engine = createSession({
+    read: () => ({ cloud: false }),
+    write: () => {},
+    info: () => ({}),
+    key: () => null,
+    setKey: () => {},
+    emit: () => {},
+    launch: () => {},
+    discover: async () => [{ name: 'Chrome', path: '/usr/bin/chrome' }],
+  })
+  for (const text of ['open chrome and firefox', 'do not open chrome', 'please open chrome'])
+    await assert.rejects(engine.invoke('submit', { text, mode: 'Auto' }), /Local mode/)
+})
+test('quickApprove adds and immediately launches an app', async () => {
+  const launches = []
+  const engine = createSession({
+    read: () => ({ cloud: false }),
+    write: () => {},
+    info: () => ({}),
+    key: () => null,
+    setKey: () => {},
+    emit: () => {},
+    launch: (t) => launches.push(t),
+    pick: async (name, path) => ({ path, stamp: '1-2-3-4', kind: 'app' }),
+  })
+  const result = await engine.invoke('quickApprove', { name: 'Chrome', path: '/usr/bin/chrome' })
+  assert.match(result.text, /Approved and launching Chrome/)
+  assert.equal(launches.length, 1)
+  assert.equal(engine.status().targets.find((t) => t.name === 'Chrome')?.kind, 'app')
+})
+test('common app registry includes popular apps', () => {
+  assert.ok(isCommonApp('chrome'))
+  assert.ok(isCommonApp('Google Chrome'))
+  assert.ok(isCommonApp('spotify'))
+  assert.ok(isCommonApp('vs code'))
+  assert.ok(isCommonApp('notepad'))
+  assert.ok(!isCommonApp('my custom app'))
+  assert.ok(!isCommonApp('xyz random'))
 })
 test('sensitive content blocks provider calls in cloud mode', async () => {
   const s = setup({}, [googleResponse()])

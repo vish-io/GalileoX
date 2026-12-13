@@ -143,6 +143,14 @@ export function local(text, targets, routines = []) {
   if (command.startsWith('open ')) {
     const target = matchName(command.slice(5), targets)
     if (target) return { id: target.id }
+    // Not approved — suggest only for clean common app names.
+    // Don't suggest for compound phrases, negations, or conjunctions.
+    const name = command.slice(5)
+    if (
+      isCommonApp(name) &&
+      !/\b(and|then|or|not|if|but|don't|please|actually|instead)\b/i.test(name)
+    )
+      return { suggest: name.trim() }
   }
 }
 // Resolve conversational routine actions to approved target IDs.
@@ -156,6 +164,35 @@ export function routineTargets(actions, targets) {
   }
   check(ids.length <= 5, 'Routines support up to 5 apps.')
   return ids
+}
+// Common apps that users are most likely to have installed.
+// Used for auto-suggest: when the user types "open chrome" and it's not
+// approved, we check if it's installed and offer one-click approval.
+export const commonApps = [
+  // Browsers
+  'chrome', 'google chrome', 'firefox', 'edge', 'microsoft edge', 'brave',
+  'opera', 'safari', 'arc', 'vivaldi',
+  // Communication
+  'slack', 'discord', 'telegram', 'whatsapp', 'zoom', 'teams', 'microsoft teams',
+  'skype', 'signal', 'thunderbird', 'outlook', 'mail',
+  // Development
+  'vs code', 'visual studio code', 'code', 'terminal', 'command prompt',
+  'powershell', 'git', 'github', 'github desktop', 'intellij', 'pycharm',
+  'android studio', 'xcode', 'sublime text', 'vim', 'neovim',
+  // Media
+  'spotify', 'vlc', 'obs', 'youtube', 'netflix',
+  // Productivity
+  'notion', 'obsidian', 'evernote', 'oneNote', 'word', 'excel', 'powerpoint',
+  'google docs', 'google sheets', 'google slides', 'figma', 'canva',
+  // Utilities
+  'calculator', 'notepad', 'textedit', 'files', 'explorer', 'finder',
+  'settings', 'system settings', 'control panel', 'task manager',
+  'activity monitor', 'screenshot',
+]
+// Check if a name matches a common app (by normalized name or alias).
+export function isCommonApp(name) {
+  const n = normalize(name)
+  return commonApps.some((a) => normalize(a) === n)
 }
 // Small arithmetic grammar. Never evaluate JavaScript from a command.
 export function calculate(value) {

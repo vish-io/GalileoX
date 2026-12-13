@@ -209,6 +209,21 @@ export function createSession(adapter) {
           await adapter.launch(target)
           return done({ text: `Launch requested for ${target.name}.` }, 'Launch requested')
         }
+        // Auto-suggest: app not approved, check if installed.
+        if (result?.suggest) {
+          const installed = await adapter.discover?.()
+          const match = installed?.find(
+            (a) => normalize(a.name) === normalize(result.suggest) ||
+              normalize(a.name).includes(normalize(result.suggest)) ||
+              normalize(result.suggest).includes(normalize(a.name)),
+          )
+          if (match) {
+            return done({
+              suggest: { name: result.suggest, path: match.path, found: match.name },
+            }, 'App found')
+          }
+          return done({ text: `“${result.suggest}” isn't approved. Add it in Apps & sites or say “approve ${result.suggest}”.` }, 'Not approved')
+        }
       }
       check(
         prefs.cloud,
@@ -383,6 +398,35 @@ export function createSession(adapter) {
           prefs.targets.push({ ...target, name, aliases: [], id: crypto.randomUUID() })
           save()
         }
+        break
+      }
+      case 'quickApprove': {
+        // One-click approval from auto-suggest: name + path provided,
+        // skip the OS dialog since the user already chose in-app.
+        const name = alias(data.name, targets())
+        check(prefs.targets.length < 50, 'Maximum 50 targets.')
+        const target = await adapter.pick(name, data.path)
+        if (target) {
+          alias(name, targets())
+          prefs.targets.push({ ...target, name, aliases: [], id: crypto.randomUUID() })
+          save()
+          // Immediately launch it.
+          await adapter.launch(prefs.targets.at(-1))
+          log('Quick approved', 'Local')
+        }
+        return { text: `Approved and launching ${name}.` }
+      }
+      case 'approveAll': {
+        // Bulk-approve discovered apps by name + path.
+        check(Array.isArray(data.apps), 'Provide a list of apps.')
+        check(prefs.targets.length + data.apps.length <= 50, 'Maximum 50 targets.')
+        for (const a of data.apps) {
+          const name = alias(a.name, targets())
+          const target = await adapter.pick(name, a.path)
+          if (target)
+            prefs.targets.push({ ...target, name, aliases: [], id: crypto.randomUUID() })
+        }
+        save()
         break
       }
       case 'alias': {
