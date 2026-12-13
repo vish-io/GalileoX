@@ -204,6 +204,8 @@ header.overlay-bar {
 .overlay-bar .brand span { color: var(--blue-2); }
 .overlay-bar .brand img { width: 24px; margin-right: var(--s2); }
 .overlay-bar .grow { flex: 1; }
+.drag-region { -webkit-app-region: drag; cursor: default; }
+.overlay-bar button { -webkit-app-region: no-drag; }
 .overlay-bar button {
   color: var(--text-4);
   padding: var(--s2);
@@ -238,7 +240,9 @@ main.overlay {
   place-items: center;
   padding: var(--s5) var(--s4);
   min-height: 0;
+  -webkit-app-region: drag;
 }
+.palette, .palette * { -webkit-app-region: no-drag; }
 .palette {
   width: min(560px, 100%);
   display: flex;

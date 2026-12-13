@@ -86,10 +86,18 @@ async function start() {
     minWidth: 360,
     minHeight: 400,
     icon,
-    backgroundColor: '#0d1130',
+    backgroundColor: '#0d113000',
     autoHideMenuBar: true,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    hasShadow: true,
+    skipTaskbar: true,
+    resizable: true,
+    visibleOnAllWorkspaces: process.platform === 'darwin',
     webPreferences: prefs,
   })
+  let autoCollapseTimer = null
   const send = (message) => {
     if (!win.isDestroyed()) win.webContents.send('update', message)
   }
@@ -98,6 +106,30 @@ async function start() {
     win.show()
     win.focus()
     widget?.hide()
+  }
+  function showAtCursor() {
+    const cursor = screen.getCursorScreenPoint()
+    const display = screen.getDisplayNearestPoint(cursor)
+    const area = display.workArea
+    const [w, h] = win.getSize()
+    let x = cursor.x - Math.round(w / 2)
+    let y = cursor.y - 40
+    if (x < area.x + 8) x = area.x + 8
+    if (x + w > area.x + area.width - 8) x = area.x + area.width - w - 8
+    if (y + h > area.y + area.height - 8) y = area.y + area.height - h - 8
+    if (y < area.y + 8) y = area.y + 8
+    win.setPosition(x, y, false)
+    show()
+  }
+  function scheduleCollapse(ms = 1500) {
+    clearTimeout(autoCollapseTimer)
+    autoCollapseTimer = setTimeout(() => {
+      if (!win.isDestroyed() && win.isVisible()) collapse()
+    }, ms)
+  }
+  function cancelCollapse() {
+    clearTimeout(autoCollapseTimer)
+    autoCollapseTimer = null
   }
   function stopSpeech() {
     worker?.terminate()
@@ -348,7 +380,8 @@ async function start() {
         try {
           if (
             globalShortcut.register(key, () => {
-              show()
+              cancelCollapse()
+              showAtCursor()
               send({ action })
             })
           )
@@ -372,11 +405,12 @@ async function start() {
       ]),
     )
   }
-  tray.on('click', show)
+  tray.on('click', showAtCursor)
   app.on('activate', show)
-  app.on('second-instance', show)
+  app.on('second-instance', showAtCursor)
   app.on('before-quit', () => {
     quitting = true
+    cancelCollapse()
     host.cancel()
     stopSpeech()
     globalShortcut.unregisterAll()
@@ -389,6 +423,7 @@ async function start() {
   })
   win.on('hide', () => {
     if (capturing) return
+    cancelCollapse()
     host.cancel()
     send({ action: 'stop' })
   })
@@ -401,12 +436,27 @@ async function start() {
   ipcMain.handle('companion', async (e, op, data) => {
     try {
       if (widget && e.sender === widget.webContents && op === 'show') {
+        cancelCollapse()
+        const [wx, wy] = widget.getPosition()
+        const area = screen.getDisplayNearestPoint({ x: wx, y: wy }).workArea
+        const [w] = win.getSize()
+        let x = wx - Math.round(w / 2) + 38
+        x = Math.max(area.x + 8, Math.min(x, area.x + area.width - w - 8))
+        win.setPosition(x, wy - 560 - 8, false)
         show()
         return {}
       }
       check(e.sender === win.webContents && e.senderFrame?.url === origin)
       if (op === 'collapse') {
         collapse()
+        return {}
+      }
+      if (op === 'autoCollapse') {
+        scheduleCollapse(data?.ms || 1500)
+        return {}
+      }
+      if (op === 'cancelCollapse') {
+        cancelCollapse()
         return {}
       }
       if (op === 'screens') {
