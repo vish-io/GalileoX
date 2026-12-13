@@ -1,58 +1,57 @@
 // src/Knot.jsx — The animated entity that replaces the static orb.
 // Like NUS's Knot: a living character with state-based body changes,
 // sleep/breath idle, brightness adaptation, size control, and gestures.
+// Uses CSS animations for smooth 60fps visuals (JS refs don't trigger
+// re-renders, so all motion is CSS-driven for performance).
 import React, { useState, useEffect, useRef } from 'react'
 
 const STATES = {
-  idle: { color: '#658efd', label: '', speed: 1 },
-  listening: { color: '#ef4444', label: 'Listening', speed: 2.5 },
-  working: { color: '#84adfc', label: 'Working', speed: 1.8 },
-  thinking: { color: '#b59afc', label: 'Thinking', speed: 1.2 },
-  reading: { color: '#658efd', label: 'Reading', speed: 1.5 },
-  speaking: { color: '#9265fa', label: 'Speaking', speed: 1.6 },
-  done: { color: '#22c55e', label: 'Done', speed: 1 },
-  error: { color: '#ef4444', label: 'Error', speed: 0.5 },
-  sleeping: { color: '#3a3a3a', label: '', speed: 0.3 },
+  idle: { color: '#658efd', label: '', anim: 'knot-breathe' },
+  listening: { color: '#ef4444', label: 'Listening', anim: 'knot-pulse-fast' },
+  working: { color: '#84adfc', label: 'Working', anim: 'knot-spin' },
+  thinking: { color: '#b59afc', label: 'Thinking', anim: 'knot-sway' },
+  reading: { color: '#658efd', label: 'Reading', anim: 'knot-breathe' },
+  speaking: { color: '#9265fa', label: 'Speaking', anim: 'knot-pulse' },
+  done: { color: '#22c55e', label: '', anim: 'knot-breathe' },
+  error: { color: '#ef4444', label: 'Error', anim: 'knot-shake' },
+  sleeping: { color: '#3a3a3a', label: '', anim: 'knot-sleep' },
 }
 
-export function Knot({ state = 'idle', size = 48, onStateChange, compact = false }) {
-  const [idleTime, setIdleTime] = useState(0)
+export function Knot({ state = 'idle', size = 48, onPoint, compact = false }) {
   const [brightness, setBrightness] = useState(0.1)
   const [actualState, setActualState] = useState(state)
-  const rafRef = useRef()
   const lastActivity = useRef(Date.now())
-  const frameRef = useRef(0)
 
   // Track idle time → sleep after 90s (like NUS)
   useEffect(() => {
-    lastActivity.current = Date.now()
     const interval = setInterval(() => {
       const idle = Date.now() - lastActivity.current
-      setIdleTime(idle)
-      if (idle > 90000 && actualState !== 'sleeping') {
+      if (idle > 90000 && state === 'idle') {
         setActualState('sleeping')
       }
     }, 1000)
     return () => clearInterval(interval)
-  }, [actualState])
+  }, [state])
 
-  // Wake on state change
+  // Wake on state change, update actualState
   useEffect(() => {
-    if (state !== 'idle' && state !== 'sleeping') {
+    if (state !== 'idle') {
       lastActivity.current = Date.now()
       setActualState(state)
-    } else if (state === 'idle' && idleTime < 90000) {
+    } else if (actualState === 'sleeping') {
+      // Wake from sleep when activity resumes
+      lastActivity.current = Date.now()
+      setActualState('idle')
+    } else {
+      lastActivity.current = Date.now()
       setActualState('idle')
     }
   }, [state])
 
-  // Read screen brightness behind the knot (like NUS)
-  // Samples a small patch and adjusts edge/shadow.
+  // Read screen brightness behind the knot every 1.5s (like NUS)
   useEffect(() => {
     const checkBrightness = () => {
       try {
-        // In Electron, we could use desktopCapturer. In browser, use
-        // the average luminance of the viewport background.
         const bg = getComputedStyle(document.body).backgroundColor
         const match = bg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/)
         if (match) {
@@ -71,67 +70,36 @@ export function Knot({ state = 'idle', size = 48, onStateChange, compact = false
   const isDark = brightness < 0.3
 
   // Edge color adapts to screen brightness (like NUS "stays clean on white")
-  const edgeColor = isDark ? cfg.color : `rgba(255,255,255,0.9)`
+  const edgeColor = isDark ? cfg.color : 'rgba(255,255,255,0.9)'
   const shadowColor = isDark ? cfg.color : 'rgba(0,0,0,0.3)'
-
-  // Animation: breathing (idle/sleeping), pulsing (working), rapid (listening)
-  const breathScale = actualState === 'sleeping'
-    ? 0.92 + Math.sin(frameRef.current * 0.02 * cfg.speed) * 0.04
-    : actualState === 'idle'
-      ? 1 + Math.sin(frameRef.current * 0.03 * cfg.speed) * 0.06
-      : actualState === 'listening'
-        ? 1 + Math.sin(frameRef.current * 0.15 * cfg.speed) * 0.12
-        : actualState === 'speaking'
-          ? 1 + Math.sin(frameRef.current * 0.1 * cfg.speed) * 0.08
-          : actualState === 'working' || actualState === 'thinking'
-            ? 1 + Math.sin(frameRef.current * 0.08 * cfg.speed) * 0.05
-            : 1 + Math.sin(frameRef.current * 0.03) * 0.03
-
-  // Animate frame
-  useEffect(() => {
-    let mounted = true
-    const animate = () => {
-      if (!mounted) return
-      frameRef.current += 1
-      rafRef.current = requestAnimationFrame(animate)
-    }
-    rafRef.current = requestAnimationFrame(animate)
-    return () => {
-      mounted = false
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    }
-  }, [])
-
-  // Rotation: gentle sway when idle, spin when working
-  const rotation = actualState === 'working'
-    ? (frameRef.current * 0.5 * cfg.speed) % 360
-    : actualState === 'thinking'
-      ? Math.sin(frameRef.current * 0.02) * 15
-      : actualState === 'sleeping'
-        ? 0
-        : Math.sin(frameRef.current * 0.01) * 5
+  const showHalo = ['listening', 'speaking', 'working'].includes(actualState)
+  const showStrand = ['reading', 'done'].includes(actualState)
 
   return (
     <div
-      className={'knot-entity' + (compact ? ' compact' : '')}
-      style={{
-        width: s,
-        height: s,
-        position: 'relative',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
+      className={'knot-entity state-' + actualState + (compact ? ' compact' : '')}
+      style={{ width: s, height: s, position: 'relative' }}
       aria-label={cfg.label || 'GalileoX'}
     >
+      {/* Pulsing halo — outer ring that breathes when active */}
+      {showHalo && (
+        <div
+          className="knot-halo"
+          style={{
+            borderColor: cfg.color,
+            width: s * 1.3,
+            height: s * 1.3,
+          }}
+        />
+      )}
+
       <svg
         width={s}
         height={s}
         viewBox="0 0 100 100"
+        className={cfg.anim}
         style={{
-          transform: `scale(${breathScale}) rotate(${rotation}deg)`,
           filter: `drop-shadow(0 2px 8px ${shadowColor})`,
-          transition: 'filter 0.3s ease',
         }}
       >
         <defs>
@@ -140,56 +108,34 @@ export function Knot({ state = 'idle', size = 48, onStateChange, compact = false
             <stop offset="60%" stopColor={cfg.color} stopOpacity="0.7" />
             <stop offset="100%" stopColor={cfg.color} stopOpacity="0.4" />
           </radialGradient>
-          <filter id="knot-glow">
-            <feGaussianBlur stdDeviation="2" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
         </defs>
 
-        {/* Outer ring — pulsing halo */}
-        {(actualState === 'listening' || actualState === 'speaking' || actualState === 'working') && (
-          <circle
-            cx="50" cy="50" r="44"
-            fill="none"
-            stroke={cfg.color}
-            strokeWidth="1.5"
-            opacity={0.3 + Math.sin(frameRef.current * 0.1) * 0.2}
-            className="knot-halo"
-          />
-        )}
-
         {/* Main body — the knot shape (interlocking loops) */}
-        <g filter="url(#knot-glow)">
-          {/* Outer loop */}
-          <path
-            d="M 50 20 C 70 20, 80 35, 75 50 C 70 65, 55 70, 50 60 C 45 50, 35 55, 30 45 C 25 35, 30 20, 50 20 Z"
-            fill={`url(#knot-grad-${actualState})`}
-            stroke={edgeColor}
-            strokeWidth="1.5"
-          />
-          {/* Inner loop (the "knot" crossing) */}
-          <path
-            d="M 45 35 C 55 30, 60 40, 55 48 C 50 56, 42 52, 42 45 C 42 40, 42 37, 45 35 Z"
-            fill={cfg.color}
-            fillOpacity="0.6"
-            stroke={edgeColor}
-            strokeWidth="0.8"
-          />
-          {/* Center dot */}
-          <circle
-            cx="50" cy="45" r="3"
-            fill={actualState === 'error' ? '#fff' : isDark ? '#fff' : '#0a0a0a'}
-            opacity={actualState === 'sleeping' ? 0.3 : 0.8}
-          />
-        </g>
+        <path
+          d="M 50 18 C 72 18, 82 35, 76 52 C 70 68, 54 72, 48 60 C 42 48, 32 54, 28 42 C 24 32, 30 18, 50 18 Z"
+          fill={`url(#knot-grad-${actualState})`}
+          stroke={edgeColor}
+          strokeWidth="1.5"
+        />
+        {/* Inner loop (the "knot" crossing) */}
+        <path
+          d="M 44 34 C 56 28, 62 40, 56 49 C 50 58, 40 53, 40 44 C 40 38, 41 36, 44 34 Z"
+          fill={cfg.color}
+          fillOpacity="0.6"
+          stroke={edgeColor}
+          strokeWidth="0.8"
+        />
+        {/* Center dot */}
+        <circle
+          cx="50" cy="44" r="3"
+          fill={actualState === 'error' ? '#fff' : isDark ? '#fff' : '#0a0a0a'}
+          opacity={actualState === 'sleeping' ? 0.25 : 0.85}
+        />
 
-        {/* Strand/loose end — reaches out when pointing */}
-        {(actualState === 'reading' || actualState === 'done') && (
+        {/* Strand/loose end — reaches out when pointing (reading/done) */}
+        {showStrand && (
           <path
-            d="M 70 50 Q 85 45, 90 30"
+            d="M 72 48 Q 86 42, 92 28"
             fill="none"
             stroke={cfg.color}
             strokeWidth="1.5"
@@ -201,23 +147,23 @@ export function Knot({ state = 'idle', size = 48, onStateChange, compact = false
 
         {/* Error indicator */}
         {actualState === 'error' && (
-          <text x="50" y="80" textAnchor="middle" fontSize="20" fill={cfg.color}>!</text>
+          <text x="50" y="82" textAnchor="middle" fontSize="22" fontWeight="bold" fill={cfg.color}>!</text>
         )}
 
         {/* Done checkmark */}
         {actualState === 'done' && (
           <path
-            d="M 42 48 L 48 54 L 58 40"
+            d="M 40 46 L 48 54 L 60 38"
             fill="none"
             stroke={cfg.color}
-            strokeWidth="3"
+            strokeWidth="3.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
         )}
       </svg>
 
-      {/* State label (shown when not idle/sleeping) */}
+      {/* State label (shown when not idle/sleeping/done) */}
       {cfg.label && !compact && (
         <span className="knot-label" style={{ color: cfg.color }}>
           {cfg.label}
