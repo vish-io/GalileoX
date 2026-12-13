@@ -12,8 +12,10 @@ import {
   Eye,
   AlertTriangle,
   ScanEye,
+  Volume2,
 } from 'lucide-react'
 import { call } from './bridge'
+import { getVoices, isSupported as ttsSupported, speak as ttsSpeak, setVoice, setRate } from './Speak'
 export const pretty = (s) => s.replace('Control', 'Ctrl').replaceAll('+', ' + ')
 export function Settings({ p, update, clear, initial, close }) {
   const [tab, select] = useState(initial || 'Providers'),
@@ -149,6 +151,64 @@ export function Settings({ p, update, clear, initial, close }) {
         )}
         {tab === 'Voice' && (
           <>
+            <h3>Spoken responses</h3>
+            <label className="spread">
+              Speak answers aloud
+              <input
+                type="checkbox"
+                checked={p.voiceOutput !== false}
+                onChange={(e) => patch({ voiceOutput: e.target.checked })}
+              />
+            </label>
+            <small>
+              The companion speaks its answers back to you, like NUS. Uses your operating
+              system's built-in voice — no key, no network. Say short acknowledgments like
+              "On it." and "Looking." before processing.
+            </small>
+            {ttsSupported() && p.voiceOutput !== false && (
+              <>
+                <label className="spread">
+                  Voice
+                  <select
+                    value={p.voiceName || ''}
+                    onChange={(e) => {
+                      setVoice(e.target.value)
+                      patch({ voiceName: e.target.value })
+                    }}
+                  >
+                    <option value="">System default</option>
+                    {getVoices()
+                      .filter((v) => /^en/i.test(v.lang))
+                      .map((v) => (
+                        <option key={v.name} value={v.name}>
+                          {v.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="spread">
+                  Speed ({p.voiceRate || 1}×)
+                  <input
+                    type="range"
+                    min="0.5"
+                    max="2"
+                    step="0.1"
+                    defaultValue={p.voiceRate || 1}
+                    onBlur={(e) => {
+                      setRate(+e.target.value)
+                      patch({ voiceRate: +e.target.value })
+                    }}
+                  />
+                </label>
+                <button
+                  className="sub"
+                  onClick={() => ttsSpeak('Hello, I am GalileoX. I can speak my answers back to you.')}
+                >
+                  <Volume2 />
+                  Test voice
+                </button>
+              </>
+            )}
             <h3>On-device transcription</h3>
             <p>Whisper.cpp · Tiny English · 75 MiB</p>
             <small>

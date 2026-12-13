@@ -23,6 +23,8 @@ import {
   Play,
   Search,
   ScanEye,
+  Volume2,
+  VolumeX,
 } from 'lucide-react'
 import '@fontsource-variable/manrope/index.css'
 import './style.css'
@@ -30,6 +32,17 @@ import { Orb } from './Orb'
 import orb from './orb.webp'
 import { bridge, call, native } from './bridge'
 import { record } from './Voice'
+import {
+  speak as ttsSpeak,
+  stopSpeaking,
+  isSpeaking,
+  acknowledge,
+  smallTalkResponse,
+  getVoices,
+  setVoice,
+  setRate,
+  isSupported as ttsSupported,
+} from './Speak'
 import { Settings } from './Settings'
 import { Point } from './Point'
 import { Apps, Activity, CopyButton, CalculatorPanel, TimerPanel, clock, icons } from './Tools'
@@ -86,6 +99,7 @@ function App() {
     [reply, answer] = useState(null),
     [busy, wait] = useState(false),
     [voice, speak] = useState(''),
+    [speaking, setSpeaking] = useState(false),
     [note, write] = useState(''),
     [timer, setTimer] = useState({ left: 300 }),
     [follow, link] = useState(false)
@@ -97,6 +111,22 @@ function App() {
     last = useRef(Date.now()),
     out = useRef()
   const refresh = () => call('status').then((s) => { update(s); return s })
+  // Apply voice settings from prefs whenever they change.
+  useEffect(() => {
+    if (!p) return
+    if (p.voiceName) setVoice(p.voiceName)
+    if (p.voiceRate) setRate(p.voiceRate)
+  }, [p?.voiceName, p?.voiceRate])
+  // Speak text aloud if voice output is enabled. Mirrors NUS Companion:
+  // the app says its answers back.
+  function say(text, opts = {}) {
+    if (!p?.voiceOutput || !text || !ttsSupported()) return
+    setSpeaking(true)
+    ttsSpeak(text, {
+      ...opts,
+      onEnd: () => setSpeaking(false),
+    })
+  }
   const focus = () => requestAnimationFrame(() => input.current?.focus())
   function settings(t) {
     if (busy || voice || reply?.id) stop()
@@ -111,9 +141,14 @@ function App() {
     held.current = false
     speak('')
   }
+  function stopSpeakingAll() {
+    stopSpeaking()
+    setSpeaking(false)
+  }
   function stop() {
     session.current++
     stopVoice()
+    stopSpeakingAll()
     wait(false)
     call('cancel')
     answer((r) => (r?.partial ? { text: r.partial + '\n\nStopped.', provider: r.provider } : null))
@@ -158,6 +193,11 @@ function App() {
       mic.current()
       return
     }
+    // Interrupt any spoken response — like NUS "Cut it off."
+    if (speaking) {
+      stopSpeakingAll()
+      return
+    }
     if (busy || p.paused || voice) return
     const id = ++voiceId.current
     const previous = text
@@ -172,7 +212,11 @@ function App() {
       (t, final) => {
         if (id === voiceId.current) {
           set((previous + ' ' + t).trim())
-          if (final) focus()
+          if (final) {
+            // Auto-submit after voice — NUS fires while you're still talking.
+            const query = (previous + ' ' + t).trim()
+            if (query) submit(query, mode)
+          }
         }
       },
       (message) => {
@@ -197,6 +241,19 @@ function App() {
     wait(true)
     answer({ stage: 'Working', query })
     set('')
+    // Spoken acknowledgment before processing — like NUS "On it.", "Looking."
+    if (p.voiceOutput && ttsSupported()) {
+      const small = smallTalkResponse(query)
+      if (small) {
+        say(small)
+      } else if (selected === 'Show') {
+        acknowledge('show')
+      } else if (/^(open|launch|start|bring up)/i.test(query)) {
+        acknowledge('launch')
+      } else {
+        acknowledge('answer')
+      }
+    }
     try {
       const result = await call('submit', { text: query, mode: selected, image, follow })
       if (id !== session.current || result.cancelled) return
@@ -206,6 +263,10 @@ function App() {
         answer(null)
         launch(result.tool, result.seconds)
       } else answer({ ...result, query })
+      // Speak the answer — the core NUS feature: it talks back.
+      if (result.text && !result.suggest) {
+        say(result.text)
+      }
     } catch (e) {
       if (id === session.current) {
         set((current) => current || value)
@@ -305,6 +366,7 @@ function App() {
       if (dialog) return
       if (e.key === 'Escape') {
         if (menu) toggle(false)
+        else if (speaking) stopSpeakingAll()
         else if (voice || reply || busy) stop()
         else if (image) attach('')
         else if (tab !== 'Companion') nav('Companion')
@@ -424,7 +486,7 @@ function App() {
           <div className="palette">
             {!reply && (
               <div className="orb-row">
-                <Orb active={!!voice} />
+                <Orb active={!!voice || speaking} speaking={speaking} />
               </div>
             )}
             {reply && (
@@ -617,11 +679,23 @@ function App() {
                   )}
                   {!busy && (
                     <button
-                      aria-label={voice ? 'Finish recording' : 'Voice input'}
-                      className={'mic ' + (voice ? 'live' : '')}
+                      aria-label={
+                        voice
+                          ? 'Finish recording'
+                          : speaking
+                            ? 'Stop speaking'
+                            : 'Voice input'
+                      }
+                      className={'mic ' + (voice ? 'live' : speaking ? 'speaking' : '')}
                       onClick={listen}
                     >
-                      {voice ? <Square /> : <Mic />}
+                      {voice ? (
+                        <Square />
+                      ) : speaking ? (
+                        <VolumeX />
+                      ) : (
+                        <Mic />
+                      )}
                     </button>
                   )}
                   <button
@@ -684,7 +758,7 @@ function App() {
         <div className="hints">
           <kbd>Space</kbd> talk
           <kbd>/</kbd> focus
-          <kbd>Esc</kbd> dismiss
+          <kbd>Esc</kbd> stop
         </div>
       </footer>
       {dialog && (

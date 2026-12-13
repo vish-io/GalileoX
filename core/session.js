@@ -28,6 +28,9 @@ const defaults = () => ({
   onboarded: false,
   contrast: false,
   textSize: 'normal',
+  voiceOutput: true,
+  voiceRate: 1,
+  voiceName: '',
 })
 export function createSession(adapter) {
   let prefs = { ...defaults(), ...adapter.read() },
@@ -355,7 +358,8 @@ export function createSession(adapter) {
         history = []
         break
       case 'settings': {
-        const { provider, cloud, limit, shortcut, point, talk } = data
+        const { provider, cloud, limit, shortcut, point, talk, voiceOutput, voiceRate, voiceName } =
+          data
         check(
           ['Google', 'Groq'].includes(provider) &&
             typeof cloud === 'boolean' &&
@@ -366,7 +370,17 @@ export function createSession(adapter) {
         for (const s of [shortcut, point, talk])
           check(/^(Control|CommandOrControl)\+(Alt|Shift)\+(Space|[A-Z])$/.test(s), 'Invalid shortcut.')
         check(new Set([shortcut, point, talk]).size === 3, 'Pick different shortcuts.')
-        Object.assign(prefs, { provider, cloud, limit, shortcut, point, talk })
+        Object.assign(prefs, {
+          provider,
+          cloud,
+          limit,
+          shortcut,
+          point,
+          talk,
+          voiceOutput: voiceOutput !== false,
+          voiceRate: typeof voiceRate === 'number' ? Math.max(0.5, Math.min(2, voiceRate)) : 1,
+          voiceName: typeof voiceName === 'string' ? voiceName : '',
+        })
         history = []
         save()
         break

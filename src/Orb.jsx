@@ -1,8 +1,11 @@
 import React from 'react'
 import orb from './orb.webp'
-export function Orb({ active = false }) {
+export function Orb({ active = false, speaking = false }) {
   return (
-    <div className={'cosmos ' + (active ? 'active' : '')} aria-hidden="true">
+    <div
+      className={'cosmos ' + (active ? 'active' : '') + (speaking ? ' speaking' : '')}
+      aria-hidden="true"
+    >
       <svg className="waves" viewBox="0 0 1440 300" preserveAspectRatio="none">
         <defs>
           <linearGradient id="wave">
