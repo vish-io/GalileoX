@@ -40,6 +40,20 @@ function browser() {
     setKey: (name, v) => (keys[name] = v),
     emit: (v) => listeners.forEach((fn) => fn(v)),
     info: () => ({ model, desktop: false, secure: false, conflicts: [], handsAvailable: false }),
+    transport: async (url, opts) => {
+      const res = await fetch(url, opts)
+      // Ensure response.body is async-iterable; some environments (mocks)
+      // return a body that doesn't support Symbol.asyncIterator.
+      if (res.body && typeof res.body[Symbol.asyncIterator] !== 'function') {
+        const text = await res.text()
+        return new Response(text, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: res.headers,
+        })
+      }
+      return res
+    },
     removeModel,
     hands: async () => { throw Error('Hands requires the desktop app.') },
     draw: async () => {},

@@ -69,7 +69,6 @@ async function start() {
     downloading = false,
     conflicts = [],
     quitting = false,
-    widget,
     capturing = false,
     overlayWin = null,
     dictating = false
@@ -83,29 +82,79 @@ async function start() {
     webviewTag: false,
     preload: join(root, 'desktop/preload.cjs'),
   }
+  // The overlay IS the app — a floating, always-on-top compact window.
+  // Like NUS Companion's Knot: always visible, never opens a separate app.
+  const display = screen.getPrimaryDisplay()
+  const OW = 460, OH = 200
+  const overlayX = display.workArea.x + display.workArea.width - OW - 24
+  const overlayY = display.workArea.y + 24
   const win = new BrowserWindow({
-    width: 1280,
-    height: 832,
-    minWidth: 760,
-    minHeight: 600,
+    x: overlayX,
+    y: overlayY,
+    width: OW,
+    height: OH,
+    minWidth: 360,
+    minHeight: 120,
+    maxWidth: 520,
+    maxHeight: 600,
     icon,
-    backgroundColor: '#0a0a0a',
-    autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: process.platform === 'win32'
-      ? { color: '#0a0a0a', symbolColor: '#888888', height: 40 }
-      : undefined,
-    trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 16 } : undefined,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    alwaysOnTop: true,
+    skipTaskbar: false,
+    hasShadow: true,
+    backgroundColor: '#00000000',
     webPreferences: prefs,
+  })
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  win.setAlwaysOnTop(true, 'screen-saver')
+  // Remember overlay position.
+  let overlayPos = { x: overlayX, y: overlayY }
+  win.on('move', () => {
+    const [x, y] = win.getPosition()
+    overlayPos = { x, y }
   })
   const send = (message) => {
     if (!win.isDestroyed()) win.webContents.send('update', message)
   }
+  // The overlay is always visible. "show" just focuses the input.
   function show() {
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
-    widget?.hide()
+    if (win.isDestroyed()) return
+    if (!win.isVisible()) win.showInactive()
+    send({ action: 'focus' })
+  }
+  // Dashboard window for Settings/Apps/Activity — secondary, on demand.
+  let dash = null
+  function openDashboard(hash) {
+    if (!dash || dash.isDestroyed()) {
+      const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      dash = new BrowserWindow({
+        x: d.bounds.x + Math.round((d.bounds.width - 1280) / 2),
+        y: d.bounds.y + Math.round((d.bounds.height - 832) / 2),
+        width: 1280,
+        height: 832,
+        minWidth: 760,
+        minHeight: 600,
+        icon,
+        backgroundColor: '#0a0a0a',
+        autoHideMenuBar: true,
+        titleBarStyle: 'hidden',
+        titleBarOverlay: process.platform === 'win32'
+          ? { color: '#0a0a0a', symbolColor: '#888888', height: 40 }
+          : undefined,
+        trafficLightPosition: process.platform === 'darwin' ? { x: 16, y: 16 } : undefined,
+        webPreferences: prefs,
+      })
+      guard(dash)
+      dash.on('closed', () => { dash = null })
+      dash.loadFile(entry, { hash: 'dashboard' })
+    } else {
+      dash.focus()
+    }
+    if (hash) dash.webContents.send('update', { action: 'nav', tab: hash })
+    dash.show()
+    dash.focus()
   }
   function stopSpeech() {
     worker?.terminate()
@@ -290,7 +339,7 @@ async function start() {
   )
   ses.setPermissionRequestHandler((contents, permission, cb, details) =>
     cb(
-      contents === win.webContents &&
+      (contents === win.webContents || (dash && contents === dash.webContents)) &&
         permission === 'media' &&
         details.mediaTypes?.length === 1 &&
         details.mediaTypes[0] === 'audio',
@@ -306,46 +355,6 @@ async function start() {
     stopSpeech()
   })
   win.webContents.on('did-start-navigation', () => host.cancel())
-  function collapse() {
-    if (!widget) {
-      const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-      widget = new BrowserWindow({
-        x: area.x + area.width - 96,
-        y: area.y + area.height - 106,
-        width: 76,
-        height: 76,
-        frame: false,
-        alwaysOnTop: true,
-        transparent: true,
-        skipTaskbar: true,
-        resizable: false,
-        show: false,
-        webPreferences: prefs,
-      })
-      guard(widget)
-      widget.on('close', (e) => {
-        if (!quitting) {
-          e.preventDefault()
-          show()
-        }
-      })
-      widget.loadFile(entry, { hash: 'widget' })
-    }
-    win.hide()
-    const [x, y] = widget.getPosition()
-    if (
-      !screen
-        .getAllDisplays()
-        .some(
-          ({ workArea: a }) =>
-            x >= a.x && y >= a.y && x + 76 <= a.x + a.width && y + 76 <= a.y + a.height,
-        )
-    ) {
-      const a = screen.getPrimaryDisplay().workArea
-      widget.setPosition(a.x + a.width - 96, a.y + a.height - 106)
-    }
-    widget.showInactive()
-  }
   // ── DRAWING OVERLAY (click-through, transparent) ──────────────
   // Used for Draw-on-screen: rings, underlines over other windows.
   function getOverlay() {
@@ -391,7 +400,6 @@ async function start() {
     }
   }
   screen.on('display-removed', () => {
-    if (widget?.isVisible()) collapse()
     clearDraw()
   })
   function register() {
@@ -429,8 +437,10 @@ async function start() {
     }
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: 'Show GalileoX', click: show },
-        { label: 'Floating orb', click: collapse },
+        { label: 'Focus GalileoX', click: show },
+        { label: 'Settings', click: () => openDashboard('Providers') },
+        { label: 'Apps & sites', click: () => openDashboard('Apps & sites') },
+        { label: 'Activity', click: () => openDashboard('Activity') },
         {
           label: p.paused ? 'Resume' : 'Pause',
           click: async () => {
@@ -457,7 +467,7 @@ async function start() {
   win.on('close', (e) => {
     if (!quitting) {
       e.preventDefault()
-      collapse()
+      win.hide()
     }
   })
   win.on('hide', () => {
@@ -473,22 +483,14 @@ async function start() {
     })
   ipcMain.handle('companion', async (e, op, data) => {
     try {
-      if (widget && e.sender === widget.webContents && op === 'show') {
-        
-        const [wx, wy] = widget.getPosition()
-        const area = screen.getDisplayNearestPoint({ x: wx, y: wy }).workArea
-        const [w] = win.getSize()
-        let x = wx - Math.round(w / 2) + 38
-        x = Math.max(area.x + 8, Math.min(x, area.x + area.width - w - 8))
-        win.setPosition(x, wy - 560 - 8, false)
-        show()
+      if (op === 'dashboard') {
+        openDashboard(data?.tab)
         return {}
       }
-      check(e.sender === win.webContents && e.senderFrame?.url === origin)
-      if (op === 'collapse') {
-        collapse()
-        return {}
-      }
+      check(
+        (e.sender === win.webContents || (dash && e.sender === dash.webContents)) &&
+          e.senderFrame?.url === origin,
+      )
       if (op === 'screens') {
         check(!host.status().paused && !capturing && win.isVisible())
         capturing = true

@@ -1,9 +1,9 @@
 import React from 'react'
 import orb from './orb.webp'
-export function Orb({ active = false, speaking = false }) {
+export function Orb({ active = false, speaking = false, compact = false }) {
   return (
     <div
-      className={'cosmos ' + (active ? 'active' : '') + (speaking ? ' speaking' : '')}
+      className={'cosmos ' + (active ? 'active' : '') + (speaking ? ' speaking' : '') + (compact ? ' compact' : '')}
       aria-hidden="true"
     >
       <svg className="waves" viewBox="0 0 1440 300" preserveAspectRatio="none">
