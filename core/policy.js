@@ -152,8 +152,104 @@ export function local(text, targets, routines = []) {
     )
       return { suggest: name.trim() }
   }
+  // ── Quick system commands (like NUS reflex commands) ──────────
+  // These run instantly without AI, via the Hands input layer.
+  const sysMatch = matchSystemCommand(command)
+  if (sysMatch) return sysMatch
+  // ── Recall commands — local file search without AI ────────────
+  const recallMatch = matchRecallCommand(command)
+  if (recallMatch) return recallMatch
 }
-// Resolve conversational routine actions to approved target IDs.
+// ── Quick system commands — run locally without AI ──────────────
+// Like NUS reflex commands: "new tab", "close tab", "volume up",
+// "screenshot", "snap left", "minimize", "maximize", etc.
+export function matchSystemCommand(command) {
+  const c = command
+  // Tab management
+  if (/^(new tab|open a new tab)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+t' } }
+  if (/^(close tab|close the tab)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+w' } }
+  if (/^(next tab|switch tab)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+tab' } }
+  if (/^(previous tab|prev tab|back tab)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+shift+tab' } }
+  if (/^(reopen tab|reopen closed tab)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+shift+t' } }
+  // Window management
+  if (/^(close window|close)$/i.test(c)) return { system: { type: 'key', combo: 'alt+f4' } }
+  if (/^(minimize|minimize window)$/i.test(c)) return { system: { type: 'key', combo: 'win+down' } }
+  if (/^(maximize|maximize window|fullscreen)$/i.test(c)) return { system: { type: 'key', combo: 'win+up' } }
+  if (/^(snap left|snap left|tile left)$/i.test(c)) return { system: { type: 'key', combo: 'win+left' } }
+  if (/^(snap right|tile right)$/i.test(c)) return { system: { type: 'key', combo: 'win+right' } }
+  if (/^(snap top|tile top)$/i.test(c)) return { system: { type: 'key', combo: 'win+up' } }
+  if (/^(snap bottom|tile bottom)$/i.test(c)) return { system: { type: 'key', combo: 'win+down' } }
+  if (/^(switch window|switch app|alt tab)$/i.test(c)) return { system: { type: 'key', combo: 'alt+tab' } }
+  if (/^(show desktop|hide all)$/i.test(c)) return { system: { type: 'key', combo: 'win+d' } }
+  // Volume
+  if (/^(volume up|turn it up|louder)$/i.test(c)) return { system: { type: 'key', combo: 'volume_up' } }
+  if (/^(volume down|turn it down|quieter)$/i.test(c)) return { system: { type: 'key', combo: 'volume_down' } }
+  if (/^(mute|unmute|toggle mute)$/i.test(c)) return { system: { type: 'key', combo: 'volume_mute' } }
+  // Media
+  if (/^(play|pause|play pause)$/i.test(c)) return { system: { type: 'key', combo: 'media_play_pause' } }
+  if (/^(next track|next song|skip)$/i.test(c)) return { system: { type: 'key', combo: 'media_next' } }
+  if (/^(previous track|prev song|back track)$/i.test(c)) return { system: { type: 'key', combo: 'media_prev' } }
+  // Screenshot
+  if (/^(screenshot|take a screenshot|capture screen)$/i.test(c)) return { system: { type: 'key', combo: 'print_screen' } }
+  // Copy/paste/select
+  if (/^(copy|copy that)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+c' } }
+  if (/^(paste|paste that)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+v' } }
+  if (/^(select all|select everything)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+a' } }
+  if (/^(undo)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+z' } }
+  if (/^(redo)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+y' } }
+  if (/^(save|save it)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+s' } }
+  if (/^(find|search here|find in page)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+f' } }
+  // Browser
+  if (/^(go back|back|previous page)$/i.test(c)) return { system: { type: 'key', combo: 'alt+left' } }
+  if (/^(go forward|forward|next page)$/i.test(c)) return { system: { type: 'key', combo: 'alt+right' } }
+  if (/^(reload|refresh|reload page)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+r' } }
+  if (/^(new window|open new window)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+n' } }
+  if (/^(incognito|private window|new incognito)$/i.test(c)) return { system: { type: 'key', combo: 'ctrl+shift+n' } }
+  // Search the web
+  const webSearch = c.match(/^(?:search for|search|google|look up) (.+)$/i)
+  if (webSearch)
+    return {
+      system: {
+        type: 'openUrl',
+        url: `https://www.google.com/search?q=${encodeURIComponent(webSearch[1])}`,
+      },
+    }
+  // Lock screen
+  if (/^(lock|lock screen|lock computer)$/i.test(c)) return { system: { type: 'key', combo: 'win+l' } }
+  // Knot size commands (like NUS "make yourself smaller/bigger")
+  if (/^(make yourself smaller|smaller)$/i.test(c)) return { system: { type: 'knotSize', delta: -8 } }
+  if (/^(make yourself bigger|bigger)$/i.test(c)) return { system: { type: 'knotSize', delta: 8 } }
+  if (/^(normal size|reset size)$/i.test(c)) return { system: { type: 'knotSize', delta: 0 } }
+  // Knot travel — "move to corner"
+  const moveMatch = c.match(/^move (?:to )?(top-left|top right|top-right|bottom-left|bottom right|bottom-right|center|centre)$/i)
+  if (moveMatch) {
+    let corner = moveMatch[1].toLowerCase().replace(' ', '-')
+    if (corner === 'centre') corner = 'center'
+    return { system: { type: 'moveKnot', corner } }
+  }
+  if (/^(move to corner|go to corner)$/i.test(c)) return { system: { type: 'moveKnot', corner: 'top-right' } }
+  return null
+}
+
+// ── Recall commands — "where did I put", "find file", "search files" ──
+// These search the local index without calling any AI.
+export function matchRecallCommand(command) {
+  const c = command.trim()
+  // "where did I put X" / "where is X" / "find file X"
+  const whereMatch = c.match(/^(?:where did i put|where is|where's|find file|find the file|recall) (.+)$/i)
+  if (whereMatch) return { recall: { action: 'search', query: whereMatch[1] } }
+  // "index folder" / "index this folder" / "remember folder"
+  const indexMatch = c.match(/^(?:index|remember|ingest) (?:folder|directory|dir) (.+)$/i)
+  if (indexMatch) return { recall: { action: 'index', path: indexMatch[1] } }
+  // "what do you remember" / "recall stats"
+  if (/^(what do you remember|recall stats|recall status|how much do you know)$/i.test(c))
+    return { recall: { action: 'stats' } }
+  // "forget everything" / "clear recall"
+  if (/^(forget everything|clear recall|clear memory|forget all)$/i.test(c))
+    return { recall: { action: 'clear' } }
+  return null
+}
+
 export function routineTargets(actions, targets) {
   const ids = []
   for (const action of actions) {

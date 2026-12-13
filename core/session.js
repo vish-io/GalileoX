@@ -215,6 +215,57 @@ export function createSession(adapter) {
           await adapter.launch(target)
           return done({ text: `Launch requested for ${target.name}.` }, 'Launch requested')
         }
+        // Quick system commands — run locally via Hands, no AI needed.
+        if (result?.system) {
+          const sys = result.system
+          if (sys.type === 'openUrl') {
+            await adapter.launch?.({ kind: 'site', url: sys.url })
+            return done({ text: `Searching for "${sys.url.split('q=')[1] || ''}"` }, 'Web search')
+          }
+          if (sys.type === 'knotSize') {
+            return done({ text: sys.delta === 0 ? 'Normal size.' : (sys.delta > 0 ? 'Bigger.' : 'Smaller.') }, 'Size changed')
+          }
+          if (sys.type === 'moveKnot') {
+            await adapter.moveKnot?.(sys.corner)
+            return done({ text: `Moved to ${sys.corner}.` }, 'Moved')
+          }
+          // Key combos — execute via Hands input layer.
+          if (sys.type === 'key' && adapter.hands) {
+            try {
+              await adapter.hands([{ type: 'key', combo: sys.combo }])
+              return done({ text: 'Done.' }, 'System action')
+            } catch {
+              return done({ text: 'Could not perform that action.' }, 'Action failed')
+            }
+          }
+          return done({ text: 'Action not available.' }, 'Unavailable')
+        }
+        // Recall commands — local file search without AI.
+        if (result?.recall) {
+          const recall = result.recall
+          if (recall.action === 'search') {
+            const results = await adapter.searchRecall?.(recall.query) || []
+            if (results.length === 0) {
+              return done({ text: `I don't have anything about "${recall.query}" in my index. Try "index folder <path>" first.` }, 'No results')
+            }
+            const summary = results.slice(0, 5).map((r, i) =>
+              `${i + 1}. ${r.name} — ${r.snippet || r.path}`
+            ).join('\n')
+            return done({ text: `Found ${results.length} match${results.length > 1 ? 'es' : ''}:\n${summary}`, recall: results }, 'Recall search')
+          }
+          if (recall.action === 'index') {
+            const res = await adapter.indexRecall?.(recall.path) || { count: 0 }
+            return done({ text: `Indexed ${res.count || 0} file${res.count === 1 ? '' : 's'} from ${recall.path}.` }, 'Index complete')
+          }
+          if (recall.action === 'stats') {
+            const stats = await adapter.recallStats?.() || { files: 0, words: 0 }
+            return done({ text: `I remember ${stats.files} file${stats.files === 1 ? '' : 's'} and ${stats.words} unique word${stats.words === 1 ? '' : 's'}.` }, 'Recall stats')
+          }
+          if (recall.action === 'clear') {
+            await adapter.clearRecall?.()
+            return done({ text: 'I\'ve forgotten everything.' }, 'Recall cleared')
+          }
+        }
         // Auto-suggest: app not approved, check if installed.
         if (result?.suggest) {
           const installed = await adapter.discover?.()
@@ -395,6 +446,101 @@ export function createSession(adapter) {
         history = []
         activity = []
         break
+      case 'listen':
+        // Listening mode: continuous transcription for meetings/lectures.
+        // Like NUS "Listen" — keeps a searchable transcript on your machine.
+        if (data.start) {
+          return { listening: true }
+        } else {
+          return { listening: false }
+        }
+      case 'transcript':
+        // Save a transcript chunk from listening mode.
+        if (data.text) {
+          await adapter.saveTranscript?.(data.text)
+          return { saved: true }
+        }
+        return { saved: false }
+      case 'searchTranscript':
+        // Search the local transcript.
+        if (!data.query) return { results: [] }
+        const results = await adapter.searchTranscript?.(data.query) || []
+        return { results }
+      case 'firstRun':
+        // First-run experience — like NUS: opens a text editor,
+        // types "hello", Knot says hi. Makes the app feel alive.
+        if (get('firstRunDone')) return { done: true }
+        put('firstRunDone', '1')
+        try {
+          if (adapter.hands) {
+            const platform = typeof process !== 'undefined' ? process.platform : 'win32'
+            if (platform === 'darwin') {
+              await adapter.hands([{ kind: 'open', app: 'TextEdit' }])
+            } else if (platform === 'linux') {
+              await adapter.hands([{ kind: 'open', app: 'gedit' }])
+            } else {
+              await adapter.hands([{ kind: 'open', app: 'notepad' }])
+            }
+            await new Promise((r) => setTimeout(r, 1500))
+            await adapter.hands([{ kind: 'type', text: 'Hello' }])
+          }
+        } catch {}
+        return {
+          done: true,
+          text: "Hi! I'm your companion. Press Ctrl+Alt to talk to me, or type a question below. I can point at things on your screen, do things for you, and remember where your files are.",
+          firstRun: true,
+        }
+      case 'fileDrop':
+        // File dropped on Knot — "gulps" and opens composer about file.
+        // Like NUS: drop PDF/Word/text/MD/image → opens composer about file.
+        if (data.path) {
+          const ext = data.path.split('.').pop()?.toLowerCase()
+          const textExts = ['txt', 'md', 'markdown', 'json', 'js', 'ts', 'py', 'csv', 'xml', 'html', 'css']
+          if (textExts.includes(ext) && adapter.readFile) {
+            const content = await adapter.readFile(data.path)
+            return {
+              fileDrop: true,
+              path: data.path,
+              content: content?.slice(0, 5000),
+              text: `I see you dropped ${data.path.split(/[\\/]/).pop()}. What would you like me to do with it?`,
+            }
+          }
+          return {
+            fileDrop: true,
+            path: data.path,
+            text: `I see you dropped ${data.path.split(/[\\/]/).pop()}. What would you like me to do with it?`,
+          }
+        }
+        return { fileDrop: false }
+      case 'checkWork':
+        // Red pen mode: "check my work" / "grade this"
+        // Rings mistakes in red, writes fix beside them.
+        // Uses the careful model (not quick) per NUS design.
+        if (!adapter.capture) return { error: 'Screen capture not available' }
+        const shot = await adapter.capture()
+        const checkResult = await request({
+          mode: 'judge',
+          prompt: data.prompt || 'Check this work for mistakes. For each error found, return the exact text that is wrong, the corrected version, and where on the page it appears (describe the location). Be precise and careful.',
+          screenshot: shot,
+        })
+        return {
+          check: checkResult,
+          shapes: extractCheckShapes(checkResult),
+        }
+      case 'findMe':
+        // "Find me..." — local screen search without AI.
+        // Rings matching elements in 1-2 seconds, free.
+        if (!adapter.capture) return { error: 'Screen capture not available' }
+        const findShot = await adapter.capture()
+        const findResult = await request({
+          mode: 'show',
+          prompt: `Find and ring every instance of "${data.query}" on this screen. Return the location and bounding box for each match.`,
+          screenshot: findShot,
+        })
+        return {
+          shapes: extractShapes(findResult),
+          find: true,
+        }
       case 'reset':
         await adapter.removeModel?.()
         history = []
@@ -554,4 +700,45 @@ export function createSession(adapter) {
     return status()
   }
   return { invoke, status, cancel }
+}
+
+// Extract drawable shapes from a Show-mode AI result.
+function extractShapes(result) {
+  const elements = Array.isArray(result?.elements) ? result.elements : []
+  return elements
+    .filter((e) => e.annotation && e.annotation.type)
+    .map((e) => {
+      const a = e.annotation
+      return { ...a, label: e.label, nextStep: e.nextStep, confidence: e.confidence }
+    })
+}
+
+// Extract red-pen shapes from a check-work result.
+// Mistakes are ringed in red with the correction written beside them.
+function extractCheckShapes(result) {
+  const mistakes = Array.isArray(result?.mistakes) ? result.mistakes : []
+  const shapes = []
+  for (const m of mistakes) {
+    if (m.location || m.bbox) {
+      shapes.push({
+        type: 'ring',
+        color: '#ef4444', // red
+        ...m.location,
+        ...m.bbox,
+        label: m.original || m.text || '',
+        correction: m.correction || m.fixed || m.correct || '',
+      })
+    }
+    if (m.correction || m.fixed) {
+      shapes.push({
+        type: 'text',
+        color: '#ef4444',
+        text: m.correction || m.fixed,
+        ...m.location,
+        ...m.bbox,
+        offset: { x: 10, y: -10 },
+      })
+    }
+  }
+  return shapes
 }

@@ -25,6 +25,8 @@ import {
 import '@fontsource-variable/manrope/index.css'
 import './style.css'
 import { Orb } from './Orb'
+import { Knot, KNOT_STATES } from './Knot'
+import { playCue, setSoundEnabled } from './sound'
 import orb from './orb.webp'
 import { bridge, call, native } from './bridge'
 import { record } from './Voice'
@@ -82,11 +84,27 @@ function Overlay() {
     if (!p) return
     if (p.voiceName) setVoice(p.voiceName)
     if (p.voiceRate) setRate(p.voiceRate)
-  }, [p?.voiceName, p?.voiceRate])
+    setSoundEnabled(p.soundCues !== false)
+  }, [p?.voiceName, p?.voiceRate, p?.soundCues])
   function say(t, o = {}) {
     if (!p?.voiceOutput || !t || !ttsSupported()) return
     setSpeaking(true)
     ttsSpeak(t, { ...o, onEnd: () => setSpeaking(false) })
+  }
+  // Map app state to Knot visual state
+  function knotState() {
+    if (p?.paused) return 'sleeping'
+    if (voice) return 'listening'
+    if (speaking) return 'speaking'
+    if (busy) {
+      const stage = reply?.stage || ''
+      if (stage.includes('Classif')) return 'thinking'
+      if (stage.includes('Plann')) return 'thinking'
+      return 'working'
+    }
+    if (reply?.error) return 'error'
+    if (reply?.text && !busy) return 'done'
+    return 'idle'
   }
   function stopSpeakingAll() { stopSpeaking(); setSpeaking(false) }
   function stopVoice() {
@@ -118,6 +136,7 @@ function Overlay() {
     const id = ++voiceId.current
     const prev = text
     answer(null)
+    playCue('listenStart')
     mic.current = record(
       (s) => { if (id === voiceId.current) { speak(s); if (!s) mic.current = null } },
       (t, final) => {
@@ -155,6 +174,7 @@ function Overlay() {
     wait(true)
     answer({ stage: 'Working', query })
     set('')
+    playCue('working')
     if (p.voiceOutput && ttsSupported()) {
       const sm = smallTalkResponse(query)
       if (sm) say(sm)
@@ -170,8 +190,9 @@ function Overlay() {
       if (result.tool) { answer(null); openTool(result.tool, result.seconds) }
       else answer({ ...result, query })
       if (result.text && !result.suggest) say(result.text)
+      playCue('done')
     } catch (e) {
-      if (id === session.current) { set((c) => c || value); answer({ error: e.message }) }
+      if (id === session.current) { set((c) => c || value); answer({ error: e.message }); playCue('error') }
     } finally {
       if (id === session.current) { wait(false); refresh() }
     }
@@ -258,8 +279,21 @@ function Overlay() {
       onPointerDown={(e) => { if (!e.target.closest('.mode-pill-sm, .popup-sm')) toggle(false) }}>
       {/* Orb row — ONLY this is draggable for window movement */}
       <div className="overlay-top">
-        <div className="drag-handle">
-          <Orb active={!!voice || speaking} speaking={speaking} compact />
+        <div className="drag-handle"
+          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
+          onDrop={async (e) => {
+            e.preventDefault()
+            const files = Array.from(e.dataTransfer.files || [])
+            if (files.length > 0) {
+              const file = files[0]
+              const path = file.path || file.name
+              try {
+                const result = await call('fileDrop', { path })
+                if (result?.text) { answer({ text: result.text, fileDrop: true, path }); say(result.text) }
+              } catch (err) { answer({ error: 'Could not read file: ' + err.message }) }
+            }
+          }}>
+          <Knot state={knotState()} speaking={speaking} onPoint={() => {}} />
         </div>
         <div className="overlay-status">
           <button className="status-pill" aria-label={paused ? 'Paused' : p.cloud ? 'Cloud' : 'Local'}

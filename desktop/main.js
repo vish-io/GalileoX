@@ -27,6 +27,37 @@ import { createSession } from '../core/session.js'
 import { check, safeUrl } from '../core/policy.js'
 import { click, type, scroll, keyPress, executeActions, handsAvailable, abortExecution } from './hands.mjs'
 
+// Version check — once daily, like NUS.
+// Checks package.json version against GitHub releases.
+async function checkVersion() {
+  const lastCheck = get('versionCheckAt')
+  const now = Date.now()
+  if (lastCheck && now - Number(lastCheck) < 86400000) return // checked today
+  put('versionCheckAt', String(now))
+  try {
+    const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf-8'))
+    const current = pkg.version || '0.0.0'
+    // Fetch latest release info from npm registry (allowed host)
+    const res = await fetch(`https://registry.npmjs.org/${pkg.name || 'galileox'}/latest`)
+    if (!res.ok) return
+    const data = await res.json()
+    const latest = data.version || current
+    if (latest !== current && isNewer(latest, current)) {
+      win?.webContents?.send('version-update', { current, latest })
+    }
+  } catch {}
+}
+
+function isNewer(latest, current) {
+  const l = latest.split('.').map(Number)
+  const c = current.split('.').map(Number)
+  for (let i = 0; i < 3; i++) {
+    if ((l[i] || 0) > (c[i] || 0)) return true
+    if ((l[i] || 0) < (c[i] || 0)) return false
+  }
+  return false
+}
+
 if (!app.requestSingleInstanceLock()) app.quit()
 else
   app
@@ -109,6 +140,14 @@ async function start() {
   })
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   win.setAlwaysOnTop(true, 'screen-saver')
+  // Screen share concealment — hide from screen sharing/recording.
+  // Like NUS: the overlay doesn't appear in what you share.
+  win.setContentProtection(true)
+
+  // Version check — once daily, like NUS.
+  // Checks GitHub releases for a newer version.
+  checkVersion()
+
   // Remember overlay position.
   let overlayPos = { x: overlayX, y: overlayY }
   win.on('move', () => {
@@ -126,6 +165,7 @@ async function start() {
   }
   // Dashboard window for Settings/Apps/Activity — secondary, on demand.
   let dash = null
+  let contentProtected = true // hidden from screen shares by default
   function openDashboard(hash) {
     if (!dash || dash.isDestroyed()) {
       const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
@@ -325,6 +365,73 @@ async function start() {
     async clearDraw() {
       clearDraw()
     },
+    async saveTranscript(text) {
+      const transcripts = JSON.parse(get('transcripts') || '[]')
+      transcripts.push({ text, at: Date.now() })
+      const cutoff = Date.now() - 86400000
+      const trimmed = transcripts.filter((t) => t.at > cutoff).slice(-1000)
+      put('transcripts', JSON.stringify(trimmed))
+    },
+    async searchTranscript(query) {
+      const transcripts = JSON.parse(get('transcripts') || '[]')
+      const q = query.toLowerCase()
+      return transcripts
+        .filter((t) => t.text.toLowerCase().includes(q))
+        .slice(-20)
+        .map((t) => ({ text: t.text, time: new Date(t.at).toLocaleTimeString() }))
+    },
+    async searchRecall(query) {
+      const stored = get('recallIndex')
+      if (!stored) return []
+      const { RecallIndex } = await import('../core/recall.js')
+      const index = RecallIndex.fromJSON(JSON.parse(stored))
+      return index.search(query)
+    },
+    async indexRecall(folderPath) {
+      const { indexFolder } = await import('../core/recall.js')
+      const stored = get('recallIndex')
+      let existingIndex
+      if (stored) {
+        const { RecallIndex } = await import('../core/recall.js')
+        existingIndex = RecallIndex.fromJSON(JSON.parse(stored))
+      }
+      const { index, count } = indexFolder(folderPath, { index: existingIndex })
+      put('recallIndex', JSON.stringify(index.toJSON()))
+      return { count }
+    },
+    async recallStats() {
+      const stored = get('recallIndex')
+      if (!stored) return { files: 0, words: 0 }
+      const { RecallIndex } = await import('../core/recall.js')
+      const index = RecallIndex.fromJSON(JSON.parse(stored))
+      return index.getStats()
+    },
+    async clearRecall() {
+      put('recallIndex', '')
+    },
+    async readFile(filePath) {
+      try {
+        return readFileSync(filePath, 'utf-8')
+      } catch {
+        return ''
+      }
+    },
+    async moveKnot(corner) {
+      // Delegate to the IPC handler
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      const b = display.bounds
+      const w = 460, h = 200
+      let x, y
+      switch (corner) {
+        case 'top-left': x = b.x + 16; y = b.y + 16; break
+        case 'top-right': x = b.x + b.width - w - 16; y = b.y + 16; break
+        case 'bottom-left': x = b.x + 16; y = b.y + b.height - h - 16; break
+        case 'bottom-right': x = b.x + b.width - w - 16; y = b.y + b.height - h - 16; break
+        case 'center': x = b.x + Math.round((b.width - w) / 2); y = b.y + Math.round((b.height - h) / 2); break
+        default: x = b.x + b.width - w - 16; y = b.y + 16
+      }
+      win.setPosition(Math.round(x), Math.round(y), true)
+    },
   })
   const ses = session.defaultSession
   ses.webRequest.onHeadersReceived((d, cb) =>
@@ -441,6 +548,15 @@ async function start() {
         { label: 'Settings', click: () => openDashboard('Providers') },
         { label: 'Apps & sites', click: () => openDashboard('Apps & sites') },
         { label: 'Activity', click: () => openDashboard('Activity') },
+        { type: 'separator' },
+        {
+          label: contentProtected ? '✓ Hidden from shares' : 'Hide from shares',
+          click: () => {
+            contentProtected = !contentProtected
+            win?.setContentProtection(contentProtected)
+            register()
+          },
+        },
         {
           label: p.paused ? 'Resume' : 'Pause',
           click: async () => {
@@ -523,6 +639,32 @@ async function start() {
       if (op === 'stopHands') {
         abortExecution()
         return {}
+      }
+      // ── FILE DROP: read a dropped file's path ──
+      if (op === 'readFile') {
+        try {
+          return readFileSync(data?.path, 'utf-8')
+        } catch {
+          return ''
+        }
+      }
+      // ── KNOT TRAVEL: move overlay to a screen corner ──
+      // Like NUS "move Knot to [corner]" — unties into ribbon, travels, ties again.
+      if (op === 'moveKnot') {
+        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+        const b = display.bounds
+        const w = 460, h = 200
+        let x, y
+        switch (data?.corner) {
+          case 'top-left': x = b.x + 16; y = b.y + 16; break
+          case 'top-right': x = b.x + b.width - w - 16; y = b.y + 16; break
+          case 'bottom-left': x = b.x + 16; y = b.y + b.height - h - 16; break
+          case 'bottom-right': x = b.x + b.width - w - 16; y = b.y + b.height - h - 16; break
+          case 'center': x = b.x + Math.round((b.width - w) / 2); y = b.y + Math.round((b.height - h) / 2); break
+          default: x = b.x + b.width - w - 16; y = b.y + 16
+        }
+        win.setPosition(Math.round(x), Math.round(y), true)
+        return { moved: true }
       }
       // ── DRAW ON SCREEN: show/hide annotation overlay ──
       if (op === 'draw') {

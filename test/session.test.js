@@ -600,3 +600,179 @@ test('dictation defaults are off', async () => {
   assert.equal(st.hands, false)
   assert.equal(st.dictation, false)
 })
+
+// ── System commands (quick voice commands without AI) ──────────
+import { matchSystemCommand, matchRecallCommand } from '../core/policy.js'
+
+test('system commands match tab management phrases', () => {
+  assert.equal(local('new tab')?.system?.combo, 'ctrl+t')
+  assert.equal(local('close the tab')?.system?.combo, 'ctrl+w')
+  assert.equal(local('next tab')?.system?.combo, 'ctrl+tab')
+  assert.equal(local('reopen tab')?.system?.combo, 'ctrl+shift+t')
+})
+
+test('system commands match window management phrases', () => {
+  assert.equal(local('snap left')?.system?.combo, 'win+left')
+  assert.equal(local('snap right')?.system?.combo, 'win+right')
+  assert.equal(local('maximize')?.system?.combo, 'win+up')
+  assert.equal(local('minimize')?.system?.combo, 'win+down')
+})
+
+test('system commands match volume and media phrases', () => {
+  assert.equal(local('volume up')?.system?.combo, 'volume_up')
+  assert.equal(local('mute')?.system?.combo, 'volume_mute')
+  assert.equal(local('play')?.system?.combo, 'media_play_pause')
+  assert.equal(local('next track')?.system?.combo, 'media_next')
+})
+
+test('system commands match screenshot and clipboard phrases', () => {
+  assert.equal(local('screenshot')?.system?.combo, 'print_screen')
+  assert.equal(local('copy')?.system?.combo, 'ctrl+c')
+  assert.equal(local('paste')?.system?.combo, 'ctrl+v')
+  assert.equal(local('undo')?.system?.combo, 'ctrl+z')
+})
+
+test('web search command builds a URL', () => {
+  const r = local('search for cats and dogs')
+  assert.ok(r?.system?.type === 'openUrl')
+  assert.ok(r.system.url.includes('cats%20and%20dogs'))
+})
+
+test('non-command phrases return null from system matcher', () => {
+  assert.equal(matchSystemCommand('what is the weather'), null)
+  assert.equal(matchSystemCommand('tell me a joke'), null)
+})
+
+// ── Recall commands ────────────────────────────────────────────
+test('recall commands match search phrases', () => {
+  assert.equal(local('where did I put budget')?.recall?.action, 'search')
+  assert.equal(local('find file report')?.recall?.action, 'search')
+  assert.equal(local('recall notes')?.recall?.action, 'search')
+})
+
+test('recall commands match index phrases', () => {
+  assert.equal(local('index folder /home/user/docs')?.recall?.action, 'index')
+  assert.equal(local('remember folder /work')?.recall?.action, 'index')
+})
+
+test('recall stats and clear commands', () => {
+  assert.equal(local('what do you remember')?.recall?.action, 'stats')
+  assert.equal(local('forget everything')?.recall?.action, 'clear')
+})
+
+// ── RecallIndex: indexing and search ────────────────────────────
+test('RecallIndex indexes and searches file contents', async () => {
+  const { RecallIndex } = await import('../core/recall.js')
+  const idx = new RecallIndex()
+  idx.addFile('/docs/budget.md', '# Budget\nQuarterly budget report with revenue and expenses.')
+  idx.addFile('/docs/notes.txt', 'Meeting notes from Tuesday. Discussed the budget cut.')
+  const results = idx.search('budget')
+  assert.equal(results.length, 2)
+  // Both files contain "budget" — the one with it in the title should rank high
+  assert.ok(results[0].name === 'budget.md' || results[0].score >= results[1].score)
+})
+
+test('RecallIndex handles multi-word queries with ranking', async () => {
+  const { RecallIndex } = await import('../core/recall.js')
+  const idx = new RecallIndex()
+  idx.addFile('/a.txt', 'revenue report')
+  idx.addFile('/b.txt', 'revenue and expenses report with budget')
+  idx.addFile('/c.txt', 'nothing relevant here')
+  const results = idx.search('revenue report')
+  assert.ok(results.length >= 2)
+  // c.txt should not appear
+  assert.ok(!results.find((r) => r.name === 'c.txt'))
+})
+
+test('RecallIndex serializes and deserializes', async () => {
+  const { RecallIndex } = await import('../core/recall.js')
+  const idx = new RecallIndex()
+  idx.addFile('/test.md', 'hello world test content')
+  const json = idx.toJSON()
+  const restored = RecallIndex.fromJSON(json)
+  assert.equal(restored.files.size, 1)
+  const results = restored.search('hello')
+  assert.equal(results.length, 1)
+  assert.equal(results[0].name, 'test.md')
+})
+
+test('RecallIndex getStats reports counts', async () => {
+  const { RecallIndex } = await import('../core/recall.js')
+  const idx = new RecallIndex()
+  idx.addFile('/a.txt', 'one two three')
+  idx.addFile('/b.txt', 'four five six')
+  const stats = idx.getStats()
+  assert.equal(stats.files, 2)
+  assert.ok(stats.words >= 6)
+})
+
+// ── Walkthrough system ─────────────────────────────────────────
+test('Walkthrough creates steps and advances', async () => {
+  const { Walkthrough } = await import('../core/walkthrough.js')
+  const wt = new Walkthrough({ title: 'Test' })
+  wt.addStep({ title: 'Step 1' })
+  wt.addStep({ title: 'Step 2' })
+  wt.addStep({ title: 'Step 3' })
+  assert.equal(wt.steps.length, 3)
+  assert.equal(wt.current()?.title, 'Step 1')
+  const next = wt.next()
+  assert.equal(next?.title, 'Step 2')
+  assert.equal(wt.steps[0].done, true)
+})
+
+test('Walkthrough completes after all steps', async () => {
+  const { Walkthrough } = await import('../core/walkthrough.js')
+  const wt = new Walkthrough({ title: 'Test' })
+  wt.addStep({ title: 'A' })
+  wt.addStep({ title: 'B' })
+  wt.next()
+  const last = wt.next()
+  assert.equal(last, null)
+  assert.equal(wt.completed, true)
+})
+
+test('Walkthrough replay resets all steps', async () => {
+  const { Walkthrough } = await import('../core/walkthrough.js')
+  const wt = new Walkthrough({ title: 'Test' })
+  wt.addStep({ title: 'A' })
+  wt.addStep({ title: 'B' })
+  wt.next()
+  wt.next()
+  assert.equal(wt.completed, true)
+  wt.replay()
+  assert.equal(wt.completed, false)
+  assert.equal(wt.currentStep, 0)
+  assert.equal(wt.steps[0].done, false)
+})
+
+test('Walkthrough checklist shows progress', async () => {
+  const { Walkthrough } = await import('../core/walkthrough.js')
+  const wt = new Walkthrough({ title: 'Test' })
+  wt.addStep({ title: 'A' })
+  wt.addStep({ title: 'B' })
+  wt.addStep({ title: 'C' })
+  wt.next()
+  const list = wt.checklist()
+  assert.equal(list.length, 3)
+  assert.equal(list[0].done, true)
+  assert.equal(list[1].current, true)
+  assert.equal(list[2].done, false)
+})
+
+test('planToWalkthrough converts AI plan steps', async () => {
+  const { planToWalkthrough } = await import('../core/walkthrough.js')
+  const plan = {
+    steps: [
+      { kind: 'click', label: 'Submit button' },
+      { kind: 'type', text: 'Hello world' },
+      { kind: 'key', combo: 'ctrl+s' },
+    ],
+  }
+  const wt = planToWalkthrough(plan, 'My task')
+  assert.equal(wt.title, 'My task')
+  assert.equal(wt.steps.length, 3)
+  assert.ok(wt.steps[0].title.includes('Submit'))
+  assert.ok(wt.steps[1].title.includes('Hello'))
+  assert.ok(wt.steps[2].title.includes('ctrl+s'))
+})
+
